@@ -25,10 +25,9 @@ pub struct RunOptions {
     pub timeout: Duration,
     pub feed: Option<String>,
     pub components_dir: Option<String>,
+    pub models_dir: Option<String>,
     /// `strata-*.json` 所在目录；`models list` 用它替代 CLI 的自动发现。
     pub install_dir: Option<String>,
-    /// 便携数据根目录：设置后所有 Strata 状态都落在它下面。
-    pub data_root: Option<String>,
     pub proxy: Option<String>,
     pub api_key: Option<String>,
 }
@@ -39,8 +38,8 @@ impl Default for RunOptions {
             timeout: Duration::from_secs(45),
             feed: None,
             components_dir: None,
+            models_dir: None,
             install_dir: None,
-            data_root: None,
             proxy: None,
             api_key: None,
         }
@@ -79,36 +78,20 @@ pub struct Candidate {
 }
 
 /// 同步发现候选入口；版本探针在启动时异步执行。
-/// `portable_root` 指向便携数据根目录（其下应有 `components/`），优先于系统默认位置。
-pub fn discover(portable_root: Option<&Path>) -> Option<Candidate> {
-    let mut candidates: Vec<Candidate> = Vec::new();
-
+pub fn discover(root: &Path) -> Option<Candidate> {
     if let Ok(explicit) = std::env::var("STRATA_CLI") {
-        candidates.extend(candidate_from_path(Path::new(&explicit)));
-    }
-
-    if let Some(root) = portable_root {
-        candidates.extend(candidates_from_store(&root.join("components")));
-        for rel in ["bin\\strata.cmd", "strata.exe"] {
-            candidates.extend(candidate_from_path(&root.join(rel)));
+        let path = Path::new(&explicit);
+        if path.is_absolute() {
+            if let Some(candidate) = candidate_from_path(path) {
+                return Some(candidate);
+            }
         }
     }
-
-    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-    if !local.is_empty() {
-        candidates.extend(candidates_from_store(
-            &PathBuf::from(&local).join("Strata").join("components"),
-        ));
-        for rel in ["Strata\\bin\\strata.cmd", "Programs\\Strata\\strata.exe"] {
-            candidates.extend(candidate_from_path(&PathBuf::from(&local).join(rel)));
-        }
-    }
-
-    if let Some(path) = which("strata.exe").or_else(|| which("strata.cmd")) {
-        candidates.extend(candidate_from_path(&path));
-    }
-
-    candidates.into_iter().next()
+    candidates_from_store(&root.join("components"))
+        .into_iter()
+        .next()
+        .or_else(|| candidate_from_path(&root.join("bin").join("strata.cmd")))
+        .or_else(|| candidate_from_path(&root.join("strata.exe")))
 }
 
 fn candidates_from_store(components: &Path) -> Vec<Candidate> {
@@ -117,7 +100,12 @@ fn candidates_from_store(components: &Path) -> Vec<Candidate> {
     if let Ok(bytes) = std::fs::read(control.join("active.json")) {
         if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
             if let Some(folder) = value.get("folder").and_then(Value::as_str) {
-                out.extend(candidate_from_control_root(&control.join(folder)));
+                let mut parts = Path::new(folder).components();
+                if matches!(parts.next(), Some(std::path::Component::Normal(_)))
+                    && parts.next().is_none()
+                {
+                    out.extend(candidate_from_control_root(&control.join(folder)));
+                }
             }
         }
     }
@@ -137,7 +125,7 @@ fn candidates_from_store(components: &Path) -> Vec<Candidate> {
 }
 
 fn candidate_from_path(path: &Path) -> Option<Candidate> {
-    if !path.exists() {
+    if !path.is_file() {
         return None;
     }
     let ext = path
@@ -156,6 +144,9 @@ fn candidate_from_path(path: &Path) -> Option<Candidate> {
         });
     }
 
+    if ext != "cmd" {
+        return None;
+    }
     let control_root = if root.file_name().is_some_and(|name| name == "bin") {
         root.parent()?.to_path_buf()
     } else {
@@ -179,19 +170,8 @@ fn candidate_from_control_root(root: &Path) -> Option<Candidate> {
     None
 }
 
-fn which(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
-
 impl Cli {
-    pub async fn probe(candidate: Candidate) -> Option<Self> {
+    pub async fn probe(candidate: Candidate, options: &RunOptions) -> Option<Self> {
         let mut cli = Self {
             root: candidate.root,
             program: candidate.program,
@@ -199,10 +179,7 @@ impl Cli {
             launcher: candidate.launcher,
             version: String::new(),
         };
-        let text = cli
-            .text(&["--version".to_owned()], &RunOptions::default())
-            .await
-            .ok()?;
+        let text = cli.text(&["--version".to_owned()], options).await.ok()?;
         cli.version = text.lines().next().unwrap_or_default().trim().to_owned();
         if cli.version.is_empty() {
             return None;
@@ -218,27 +195,22 @@ impl Cli {
         command.env("PYTHONNOUSERSITE", "1");
         command.env_remove("PYTHONHOME");
         command.env_remove("PYTHONPATH");
-        command.env_remove("STRATA_COMPONENTS_DIR");
-        command.env_remove("STRATA_INSTALL_DIR");
-        command.env_remove("STRATA_PROFILE_DIR");
-        command.env_remove("STRATA_RUNTIME_DIR");
-        command.env_remove("STRATA_SETTINGS_FILE");
-        // 便携模式：把 Strata 的组件、配置、profiles、运行时和状态全部收进 data_root。
-        if let Some(root) = options
-            .data_root
-            .as_deref()
-            .map(str::trim)
-            .filter(|dir| !dir.is_empty())
-        {
-            let root = Path::new(root);
-            command.env("STRATA_COMPONENTS_DIR", root.join("components"));
-            command.env("STRATA_INSTALL_DIR", root.join("install"));
-            command.env("STRATA_PROFILE_DIR", root.join("profiles"));
-            command.env("STRATA_RUNTIME_DIR", root.join("runtime"));
-            command.env("STRATA_SETTINGS_FILE", root.join("settings.json"));
-            command.env("LOCALAPPDATA", root.join("state"));
-            // Strata 的 connections / run-defaults.json 在 %APPDATA%\Strata 下。
-            command.env("APPDATA", root.join("roaming"));
+        let root = crate::model::default_portable_root();
+        command.env("STRATA_DATA_DIR", &root);
+        command.env("STRATA_COMPONENTS_DIR", root.join("components"));
+        command.env("STRATA_MODELS_DIR", root.join("models"));
+        command.env("STRATA_INSTALL_DIR", root.join("install"));
+        command.env("STRATA_PROFILE_DIR", root.join("profiles"));
+        command.env("STRATA_RUNTIME_DIR", root.join("runtime"));
+        command.env("STRATA_PRESET_DIR", root.join("presets"));
+        command.env(
+            "STRATA_SETTINGS_FILE",
+            root.join(crate::storage::CLI_SETTINGS_FILE),
+        );
+        command.env("LOCALAPPDATA", root.join("state"));
+        command.env("APPDATA", root.join("roaming"));
+        if let Some(dir) = &options.models_dir {
+            command.env("STRATA_MODELS_DIR", dir);
         }
         if let Some(dir) = &options.install_dir {
             if !dir.trim().is_empty() {

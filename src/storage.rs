@@ -4,24 +4,20 @@ use std::path::{Path, PathBuf};
 
 use crate::model::{Profile, Settings};
 
+pub const CLI_SETTINGS_FILE: &str = "manager/cli-settings.json";
+const PORTABLE_DIRS: &[&str] = &[
+    "models",
+    "components",
+    "install",
+    "presets",
+    "profiles",
+    "runtime",
+    "state",
+    "roaming",
+];
+
 pub fn app_dir() -> PathBuf {
-    match crate::model::default_portable_root() {
-        Some(root) => root.join("manager"),
-        None => legacy_app_dir(),
-    }
-}
-
-fn legacy_app_dir() -> PathBuf {
-    let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| {
-        let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users".to_owned());
-        format!("{home}\\AppData\\Local")
-    });
-    PathBuf::from(local).join("StrataBaseUI")
-}
-
-/// 固定使用程序目录下的 `cli` 作为配置/状态根目录。
-pub fn portable_root() -> Option<PathBuf> {
-    crate::model::default_portable_root()
+    crate::model::default_portable_root().join("manager")
 }
 
 pub fn ensure_dir() -> PathBuf {
@@ -59,6 +55,76 @@ pub fn save_settings(settings: &Settings) {
     }
 }
 
+pub fn prepare_cli_asset_paths(root: &Path, settings: &mut Settings) -> std::io::Result<()> {
+    use serde_json::Value;
+    use std::io::{Error, ErrorKind};
+
+    fn read_object(path: &Path) -> std::io::Result<Option<serde_json::Map<String, Value>>> {
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+        serde_json::from_slice(bytes)
+            .map(Some)
+            .map_err(|error| Error::new(ErrorKind::InvalidData, error))
+    }
+
+    let cli_settings_path = root.join(CLI_SETTINGS_FILE);
+    let data_dir = root.to_string_lossy();
+    let existing = read_object(&cli_settings_path)?;
+    let migrating_legacy = existing.is_none();
+    let mut cli_settings = match existing {
+        Some(settings) => settings,
+        None => read_object(&root.join("settings.json"))?.unwrap_or_default(),
+    };
+    let old_data_dir = cli_settings
+        .get("data_dir")
+        .and_then(Value::as_str)
+        .filter(|dir| !dir.trim().is_empty());
+    let mut migrated = settings.clone();
+    if let Some(old) = old_data_dir {
+        let old_models = Path::new(old).join("models");
+        if crate::service::same_source(&settings.model_dir, &old_models.to_string_lossy())
+            || (migrating_legacy && crate::service::same_source(&settings.model_dir, old))
+        {
+            migrated.model_dir.clear();
+        }
+        let old_components = Path::new(old).join("components");
+        if crate::service::same_source(&settings.engine_dir, &old_components.to_string_lossy()) {
+            migrated.engine_dir.clear();
+        }
+    }
+    if migrating_legacy
+        && std::env::var_os("LOCALAPPDATA").is_some_and(|local| {
+            ["Strata", "StrataBaseUI"].iter().any(|app| {
+                let path = Path::new(&local).join(app).join("components");
+                crate::service::same_source(&settings.engine_dir, &path.to_string_lossy())
+            })
+        })
+    {
+        migrated.engine_dir.clear();
+    }
+    if migrated.model_dir != settings.model_dir || migrated.engine_dir != settings.engine_dir {
+        let migrated_json = serde_json::to_value(&migrated)
+            .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
+        write_json_atomic(&root.join("manager/settings.json"), &migrated_json)?;
+        *settings = migrated;
+    }
+
+    if cli_settings.get("data_dir").and_then(Value::as_str) != Some(data_dir.as_ref())
+        || !cli_settings_path.is_file()
+    {
+        cli_settings.insert("data_dir".to_owned(), Value::String(data_dir.into_owned()));
+        write_json_atomic(&cli_settings_path, &Value::Object(cli_settings))?;
+    }
+    for dir in PORTABLE_DIRS {
+        std::fs::create_dir_all(root.join(dir))?;
+    }
+    Ok(())
+}
+
 pub fn load_profiles() -> Option<Vec<Profile>> {
     let bytes = std::fs::read(profiles_path()).ok()?;
     let mut profiles: Vec<Profile> = serde_json::from_slice(&bytes).ok()?;
@@ -88,15 +154,8 @@ pub fn save_profiles(profiles: &mut [Profile]) {
 
 pub fn remove_cli_profile(cli_profile: &str, profile_id: u64) {
     if !cli_profile.is_empty() {
-        let dir = match portable_root() {
-            Some(root) => root.join("profiles"),
-            None => std::env::var("APPDATA")
-                .map(|appdata| PathBuf::from(appdata).join("Strata").join("profiles"))
-                .unwrap_or_default(),
-        };
-        if !dir.as_os_str().is_empty() {
-            let _ = std::fs::remove_file(dir.join(format!("{cli_profile}.json")));
-        }
+        let dir = crate::model::default_portable_root().join("profiles");
+        let _ = std::fs::remove_file(dir.join(format!("{cli_profile}.json")));
     }
     let account = if cli_profile.trim().is_empty() {
         format!("profile-{profile_id}")
@@ -155,6 +214,53 @@ pub fn write_json_atomic(path: &Path, value: &serde_json::Value) -> std::io::Res
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn portable_paths_do_not_reuse_the_old_model_root() {
+        let root =
+            std::env::temp_dir().join(format!("strata-portable-paths-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let legacy_path = root.join("settings.json");
+        let legacy = r#"{"data_dir":"D:\\old\\models","preserve_me":true}"#;
+        std::fs::write(&legacy_path, legacy).unwrap();
+        let mut settings = super::Settings {
+            model_dir: r"D:\old\models".to_owned(),
+            engine_dir: r"D:\custom-engines".to_owned(),
+            ..super::Settings::defaults()
+        };
+
+        super::prepare_cli_asset_paths(&root, &mut settings).unwrap();
+
+        assert!(settings.model_dir.is_empty());
+        assert_eq!(settings.engine_dir, r"D:\custom-engines");
+        assert_eq!(std::fs::read_to_string(&legacy_path).unwrap(), legacy);
+        let cli_settings_path = root.join(super::CLI_SETTINGS_FILE);
+        let cli_settings: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&cli_settings_path).unwrap()).unwrap();
+        assert_eq!(cli_settings["data_dir"].as_str(), root.to_str());
+        assert_eq!(cli_settings["preserve_me"], true);
+        assert!(root.join("models").is_dir());
+        assert!(root.join("components").is_dir());
+
+        // A relocated package can already have a CLI settings file and old absolute defaults.
+        let mut cli_settings = cli_settings;
+        cli_settings["data_dir"] = serde_json::json!(r"D:\example-package\cli");
+        super::write_json_atomic(&cli_settings_path, &cli_settings).unwrap();
+        settings.model_dir = r"D:\example-package\cli\models".to_owned();
+        settings.engine_dir = r"D:\example-package\cli\components".to_owned();
+        super::prepare_cli_asset_paths(&root, &mut settings).unwrap();
+        assert!(settings.model_dir.is_empty());
+        assert!(settings.engine_dir.is_empty());
+
+        std::fs::remove_file(cli_settings_path).unwrap();
+        std::fs::remove_file(root.join("manager/settings.json")).unwrap();
+        std::fs::remove_dir(root.join("manager")).unwrap();
+        std::fs::remove_file(legacy_path).unwrap();
+        for dir in super::PORTABLE_DIRS {
+            std::fs::remove_dir(root.join(dir)).unwrap();
+        }
+        std::fs::remove_dir(root).unwrap();
+    }
+
     #[test]
     fn keyring_roundtrip() {
         let account = "strata-base-ui-test-account";

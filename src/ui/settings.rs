@@ -1,7 +1,7 @@
 //! 设置：目录、桌面集成、更新与维护、高级配置。所有开关即时生效。
 
 use iced::widget::{Space, checkbox, column, container, row, text, text_input};
-use iced::{Alignment, Element, Length, Padding};
+use iced::{Alignment, Element, Length};
 
 use crate::app::{App, Message, PathTarget};
 use crate::i18n::Locale;
@@ -11,63 +11,23 @@ use crate::ui::components::{self, badge, divider, small};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     column![
-        page_head(app),
         directories(app),
-        Space::new().height(Length::Fixed(12.0)),
         desktop(app),
-        Space::new().height(Length::Fixed(12.0)),
         maintenance(app),
-        Space::new().height(Length::Fixed(12.0)),
         advanced(app),
     ]
+    .spacing(12)
     .width(Length::Fill)
     .into()
 }
 
-fn page_head(app: &App) -> Element<'_, Message> {
-    let lang = app.lang();
-    row![
-        column![
-            text(lang.settings_eyebrow())
-                .size(9.5)
-                .font(crate::fonts::mono())
-                .color(theme::SOFT),
-            text(lang.settings_title())
-                .size(27.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
-            text(lang.settings_desc()).size(11.5).color(theme::MUTED),
-        ]
-        .spacing(2),
-        row![
-            crate::ui::locale_toggle(app),
-            small(lang.restore_defaults(), Message::RestoreDefaults),
-        ]
-        .spacing(7),
-    ]
-    .align_y(Alignment::Start)
-    .padding(Padding {
-        top: 0.0,
-        right: 0.0,
-        bottom: 14.0,
-        left: 0.0,
-    })
-    .into()
-}
-
-fn panel_head<'a>(eyebrow: &'a str, title: &'a str) -> Element<'a, Message> {
-    column![
-        text(eyebrow)
-            .size(9.5)
-            .font(crate::fonts::mono())
-            .color(theme::SOFT),
-        text(title)
-            .size(17.0)
-            .font(crate::fonts::semibold())
-            .color(theme::TEXT),
-    ]
-    .spacing(2)
-    .into()
+fn panel_head(title: &str) -> Element<'_, Message> {
+    text(title)
+        .size(17.0)
+        .font(crate::fonts::semibold())
+        .color(theme::TEXT)
+        .width(Length::Fill)
+        .into()
 }
 
 fn directories(app: &App) -> Element<'_, Message> {
@@ -75,49 +35,35 @@ fn directories(app: &App) -> Element<'_, Message> {
 
     let model = components::field(
         lang.model_directory(),
-        row![
-            text_input("D:\\Models\\Strata", &app.settings.model_dir)
-                .on_input(Message::ModelDir)
-                .padding(7)
-                .size(12.0)
-                .font(crate::fonts::mono())
-                .style(theme::input)
-                .width(Length::Fill),
-            small(
-                lang.action_choose_dir(),
-                Message::PickPath(PathTarget::ModelDir)
-            ),
-        ]
-        .spacing(7),
+        components::directory_control(
+            &lang,
+            r"cli\models",
+            &app.settings.model_dir,
+            Message::ModelDir,
+            PathTarget::ModelDir,
+            Some(Message::RestoreModelDir),
+        ),
     );
 
     let engine = components::field(
         lang.engine_directory(),
-        row![
-            text_input("D:\\Strata\\components", &app.settings.engine_dir)
-                .on_input(Message::EngineDir)
-                .padding(7)
-                .size(12.0)
-                .font(crate::fonts::mono())
-                .style(theme::input)
-                .width(Length::Fill),
-            small(
-                lang.action_choose_dir(),
-                Message::PickPath(PathTarget::EngineDir)
-            ),
-            small(lang.action_restore_default(), Message::RestoreEngineDir),
-        ]
-        .spacing(7),
+        components::directory_control(
+            &lang,
+            r"cli\components",
+            &app.settings.engine_dir,
+            Message::EngineDir,
+            PathTarget::EngineDir,
+            Some(Message::RestoreEngineDir),
+        ),
     );
 
     container(
         column![
             row![
-                panel_head("DIRECTORIES", lang.dirs_title()),
-                Space::new().width(Length::Fill),
+                panel_head(lang.dirs_title()),
                 small(lang.check_space(), Message::CheckSpace),
             ]
-            .align_y(Alignment::Start),
+            .align_y(Alignment::Center),
             divider(),
             model,
             engine,
@@ -192,7 +138,7 @@ fn desktop(app: &App) -> Element<'_, Message> {
 
     container(
         column![
-            panel_head("WINDOWS INTEGRATION", lang.desktop_startup()),
+            panel_head(lang.desktop_startup()),
             divider(),
             tray,
             divider(),
@@ -219,7 +165,7 @@ fn maintenance(app: &App) -> Element<'_, Message> {
         .desktop_manager()
         .replace("0.4.0", env!("CARGO_PKG_VERSION"));
 
-    let auto = row![
+    let auto = column![
         checkbox(app.settings.auto_update)
             .label(lang.auto_update())
             .on_toggle(Message::SetAutoUpdate)
@@ -231,25 +177,28 @@ fn maintenance(app: &App) -> Element<'_, Message> {
             .size(15.0)
             .style(theme::checkbox_style),
     ]
-    .spacing(18)
-    .align_y(Alignment::Center);
+    .spacing(8);
 
     container(
         column![
             row![
-                panel_head("MAINTENANCE", lang.updates_title()),
-                Space::new().width(Length::Fill),
+                panel_head(lang.updates_title()),
                 badge(lang.independent_channel(), Tone::Neutral),
             ]
             .align_y(Alignment::Start),
             divider(),
             maintenance_row(
-                cli_title.clone(),
+                cli_title,
                 lang.cli_hint(),
                 row![
-                    small(
-                        lang.action_check_update(),
-                        Message::HistoryAction("cli-update".into())
+                    components::small_maybe(
+                        if app.checking_updates {
+                            lang.checking_updates()
+                        } else {
+                            lang.action_check_update()
+                        },
+                        (!app.engine_busy && !app.checking_updates)
+                            .then_some(Message::CheckUpdates),
                     ),
                     small(
                         lang.action_history(),
@@ -260,18 +209,12 @@ fn maintenance(app: &App) -> Element<'_, Message> {
             ),
             divider(),
             maintenance_row(
-                app_title.clone(),
+                app_title,
                 lang.desktop_hint(),
                 small(
                     lang.action_check_app(),
                     Message::HistoryAction("app-update".into())
                 ),
-            ),
-            divider(),
-            maintenance_row(
-                lang.setup_wizard(),
-                lang.setup_hint(),
-                small(lang.open_wizard(), Message::Navigate(Page::Setup)),
             ),
             divider(),
             maintenance_row(lang.auto_update_clean(), lang.auto_update_hint(), auto),
@@ -312,7 +255,7 @@ fn advanced(app: &App) -> Element<'_, Message> {
 
     container(
         column![
-            panel_head("ADVANCED", lang.advanced_title()),
+            panel_head(lang.advanced_title()),
             divider(),
             source,
             text(lang.update_source_hint())

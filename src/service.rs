@@ -153,6 +153,7 @@ pub fn discovered_models(value: &Value) -> Vec<DiscoveredModel> {
             .and_then(Value::as_u64)
             .map(|value| value as u32);
         let config = read_config(Path::new(&source_config)).unwrap_or(Value::Null);
+        let context_tokens = context_tokens.or_else(|| config_context(&config));
 
         out.push(DiscoveredModel {
             id,
@@ -163,7 +164,6 @@ pub fn discovered_models(value: &Value) -> Vec<DiscoveredModel> {
             api_key: config_string(&config, "api_key"),
             drafting: config_drafting(&config),
             model_id: config_string(&config, "model_name"),
-            model_root: config_model_root(&config),
             engine_component: config_engine_component(&config),
         });
     }
@@ -300,16 +300,13 @@ pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
     out
 }
 
-pub fn profiles_from_models(models: &[DiscoveredModel]) -> Vec<Profile> {
+pub fn profiles_from_models<'a>(
+    models: impl IntoIterator<Item = &'a DiscoveredModel>,
+) -> Vec<Profile> {
     models
-        .iter()
+        .into_iter()
         .enumerate()
         .map(|(index, model)| {
-            let context = model
-                .context_tokens
-                .or_else(|| config_context(Path::new(&model.source_config)))
-                .map(|tokens| (tokens / 1024).max(1))
-                .unwrap_or(32);
             let model_id = if model.model_id.is_empty() {
                 model.id.clone()
             } else {
@@ -321,7 +318,10 @@ pub fn profiles_from_models(models: &[DiscoveredModel]) -> Vec<Profile> {
                 name: model.id.clone(),
                 model: model_display_name(&model.name),
                 quant: quant_for_name(&model.name),
-                context,
+                context: model
+                    .context_tokens
+                    .map(|tokens| (tokens / 1024).max(1))
+                    .unwrap_or(32),
                 parallel: "4".to_owned(),
                 aliases: model.aliases.clone(),
                 drafting: model.drafting,
@@ -671,23 +671,6 @@ fn config_drafting(config: &Value) -> Drafting {
     }
 }
 
-fn config_model_root(config: &Value) -> Option<String> {
-    let args = config.get("args")?.as_array()?;
-    for flag in ["--pack", "--native"] {
-        let Some(index) = args.iter().position(|value| value.as_str() == Some(flag)) else {
-            continue;
-        };
-        let Some(value) = args.get(index + 1).and_then(Value::as_str) else {
-            continue;
-        };
-        let path = Path::new(value);
-        if let Some(root) = path.parent().and_then(|parent| parent.parent()) {
-            return Some(root.to_string_lossy().to_string());
-        }
-    }
-    None
-}
-
 fn config_engine_component(config: &Value) -> String {
     config
         .get("exe")
@@ -699,8 +682,7 @@ fn config_engine_component(config: &Value) -> String {
         .to_owned()
 }
 
-fn config_context(path: &Path) -> Option<u32> {
-    let config = read_config(path)?;
+fn config_context(config: &Value) -> Option<u32> {
     let args = config.get("args")?.as_array()?;
     let index = args
         .iter()
@@ -926,22 +908,6 @@ fn endpoint_reachable(url: &str) -> bool {
     addresses.any(|address| {
         TcpStream::connect_timeout(&address, std::time::Duration::from_millis(250)).is_ok()
     })
-}
-
-/// 读取官方应用 runtime 目录中某个 profile 的 ready 文件。
-pub fn ready_for_profile(profile: &str) -> Option<Value> {
-    let local = std::env::var("LOCALAPPDATA").ok()?;
-    let dir = PathBuf::from(local).join("Strata").join("runtime");
-    let entries = std::fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = path.file_name()?.to_string_lossy();
-        if name.starts_with(profile) && name.ends_with(".ready.json") {
-            let bytes = std::fs::read(&path).ok()?;
-            return serde_json::from_slice(&bytes).ok();
-        }
-    }
-    None
 }
 
 /// 将引擎 JSON 中的 `why_not` 等错误信息提取为一行说明。

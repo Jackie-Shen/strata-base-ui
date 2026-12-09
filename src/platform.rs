@@ -61,6 +61,57 @@ pub fn show_main_window() {
     }
 }
 
+pub fn set_app_user_model_id() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+        SetCurrentProcessExplicitAppUserModelID(wide("Strata.Desktop").as_ptr());
+    }
+}
+
+pub fn set_taskbar_icon(window: &dyn iced::window::Window) {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::RawWindowHandle;
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, LoadImageW, SM_CXICON,
+            SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON,
+        };
+
+        let Ok(handle) = window.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return;
+        };
+        unsafe {
+            let module = GetModuleHandleW(std::ptr::null());
+            if module.is_null() {
+                return;
+            }
+            // The resource is shared for the lifetime of the process.
+            for (kind, width, height) in [
+                (ICON_BIG, SM_CXICON, SM_CYICON),
+                (ICON_SMALL, SM_CXSMICON, SM_CYSMICON),
+            ] {
+                let icon = LoadImageW(
+                    module,
+                    std::ptr::without_provenance(1),
+                    IMAGE_ICON,
+                    GetSystemMetrics(width),
+                    GetSystemMetrics(height),
+                    LR_SHARED,
+                );
+                if !icon.is_null() {
+                    SendMessageW(handle.hwnd.get() as _, WM_SETICON, kind as _, icon as _);
+                }
+            }
+        }
+    }
+}
+
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
     let (key, _) = hkcu

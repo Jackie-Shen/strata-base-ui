@@ -7,10 +7,10 @@ pub mod logs;
 pub mod models;
 pub mod overview;
 pub mod settings;
-pub mod setup;
 
 use iced::widget::{
-    Space, button, column, container, opaque, progress_bar, row, scrollable, stack, text,
+    Space, button, column, container, keyed_column, opaque, progress_bar, row, scrollable, stack,
+    text,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -22,16 +22,30 @@ use crate::{icons, theme};
 use components::{badge, dot, secondary, small};
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let shell = column![
-        row![
-            sidebar(app),
+    let workspace = column![
+        page_header(app),
+        if app.tasks.is_empty() {
+            Space::new().into()
+        } else {
+            task_strip(app)
+        },
+        keyed_column![(
+            app.page,
             scrollable(page(app))
                 .style(theme::scroll)
                 .width(Length::Fill)
-                .height(Length::Fill),
-        ]
+                .height(Length::Fill)
+        )]
         .width(Length::Fill)
         .height(Length::Fill),
+    ]
+    .width(Length::Fill)
+    .height(Length::Fill);
+
+    let shell = column![
+        row![sidebar(app), workspace]
+            .width(Length::Fill)
+            .height(Length::Fill),
         status_bar(app),
     ]
     .width(Length::Fill)
@@ -44,9 +58,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     if let Some((message, _)) = &app.toast {
         layers.push(toast_layer(message));
-    }
-    if !app.tasks.is_empty() {
-        layers.push(tasks_layer(app));
     }
 
     container(stack(layers))
@@ -63,13 +74,61 @@ fn page(app: &App) -> Element<'_, Message> {
         Page::Engines => engines::view(app),
         Page::Settings => settings::view(app),
         Page::Logs => logs::view(app),
-        Page::Setup => setup::view(app),
     };
 
-    container(content)
-        .padding(Padding::from([18.0, 24.0]))
+    container(container(content).width(Length::Fill).max_width(1280))
+        .padding(Padding::from([16.0, 24.0]))
+        .center_x(Length::Fill)
         .width(Length::Fill)
         .into()
+}
+
+fn page_header(app: &App) -> Element<'_, Message> {
+    let lang = app.lang();
+    let (title, description) = match app.page {
+        Page::Overview => (lang.overview_title(), None),
+        Page::Models => (lang.models_title(), Some(lang.models_desc())),
+        Page::Engines => (lang.engines_title(), Some(lang.engines_desc())),
+        Page::Settings => (lang.settings_title(), Some(lang.settings_desc())),
+        Page::Logs => (lang.logs_title(), Some(lang.logs_desc())),
+    };
+    let mut heading = column![
+        text(title)
+            .size(26)
+            .font(crate::fonts::semibold())
+            .color(theme::TEXT)
+    ]
+    .spacing(4)
+    .width(Length::Fill);
+    if let Some(description) = description {
+        heading = heading.push(text(description).size(12).color(theme::MUTED));
+    }
+
+    let actions = match app.page {
+        Page::Overview => Some(overview::header_action(app)),
+        Page::Engines => Some(components::small_maybe(
+            if app.checking_updates {
+                lang.checking_updates()
+            } else {
+                lang.action_check_update()
+            },
+            (!app.engine_busy && !app.checking_updates).then_some(Message::CheckUpdates),
+        )),
+        Page::Settings => Some(small(lang.restore_defaults(), Message::RestoreDefaults)),
+        _ => None,
+    };
+
+    let mut header = row![heading, locale_toggle(app)]
+        .align_y(Alignment::Center)
+        .spacing(8);
+    if let Some(actions) = actions {
+        header = header.push(actions);
+    }
+    column![
+        container(header).padding(Padding::from([16.0, 24.0])),
+        components::divider(),
+    ]
+    .into()
 }
 
 fn sidebar(app: &App) -> Element<'_, Message> {
@@ -129,17 +188,25 @@ fn sidebar(app: &App) -> Element<'_, Message> {
             components::divider(),
             column![
                 row![
-                    dot(theme::ACCENT),
+                    dot(if app.cli.is_some() {
+                        theme::ACCENT
+                    } else {
+                        theme::SOFT
+                    }),
                     text(lang.local_workstation())
                         .size(11.5)
                         .color(theme::MUTED)
                 ]
                 .spacing(7)
                 .align_y(Alignment::Center),
-                text(format!("Windows x64 · Strata v{}", app.cli_short_version()))
-                    .size(10.0)
-                    .font(crate::fonts::mono())
-                    .color(theme::SOFT),
+                text(if app.cli.is_some() {
+                    format!("Windows x64 · Strata v{}", app.cli_short_version())
+                } else {
+                    "Windows x64".to_owned()
+                })
+                .size(10.0)
+                .font(crate::fonts::mono())
+                .color(theme::SOFT),
             ]
             .spacing(4),
         ]
@@ -147,7 +214,11 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         .height(Length::Fill),
     )
     .style(theme::sidebar)
-    .width(Length::Fixed(208.0))
+    .width(Length::Fixed(if app.settings.window_width < 1060.0 {
+        156.0
+    } else {
+        192.0
+    }))
     .height(Length::Fill)
     .into()
 }
@@ -176,7 +247,6 @@ fn nav_item<'a>(app: &App, page: Page) -> Element<'a, Message> {
         Page::Engines => lang.nav_engines(),
         Page::Settings => lang.nav_settings(),
         Page::Logs => lang.nav_logs(),
-        Page::Setup => lang.nav_setup(),
     };
     let active = app.page == page;
 
@@ -203,23 +273,13 @@ fn nav_item<'a>(app: &App, page: Page) -> Element<'a, Message> {
 
 fn status_bar(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let state_text = match app.phase {
-        crate::model::ServicePhase::Ready => lang.service_ready(),
-        crate::model::ServicePhase::Starting => lang.service_starting(),
-        crate::model::ServicePhase::Stopping => lang.service_stopping(),
-        crate::model::ServicePhase::Stopped => lang.service_stopped(),
-        crate::model::ServicePhase::External => lang.service_external(),
-        crate::model::ServicePhase::NotConfigured => lang.service_not_configured(),
-        crate::model::ServicePhase::Unready => lang.service_unready(),
-        crate::model::ServicePhase::Unknown => lang.service_unknown(),
-    };
+    let state_text = phase_label(&lang, app.phase);
     let page_text = match app.page {
         Page::Overview => lang.nav_overview(),
         Page::Models => lang.nav_models(),
         Page::Engines => lang.nav_engines(),
         Page::Settings => lang.nav_settings(),
         Page::Logs => lang.nav_logs(),
-        Page::Setup => lang.nav_setup(),
     };
 
     container(
@@ -249,6 +309,20 @@ fn status_bar(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+fn phase_label(lang: &crate::i18n::Lang, phase: crate::model::ServicePhase) -> &'static str {
+    use crate::model::ServicePhase::*;
+    match phase {
+        Ready => lang.service_ready(),
+        Starting => lang.service_starting(),
+        Stopping => lang.service_stopping(),
+        Stopped => lang.service_stopped(),
+        External => lang.service_external(),
+        NotConfigured => lang.service_not_configured(),
+        Unready => lang.service_unready(),
+        Unknown => lang.service_unknown(),
+    }
+}
+
 fn dialog_layer(app: &App) -> Element<'_, Message> {
     let card: Element<'_, Message> = match app.dialog.as_ref().expect("dialog checked") {
         Dialog::Connect => connect_dialog(app),
@@ -261,7 +335,7 @@ fn dialog_layer(app: &App) -> Element<'_, Message> {
     };
 
     opaque(
-        container(card)
+        container(scrollable(card).style(theme::scroll))
             .style(theme::backdrop)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -325,13 +399,15 @@ fn conn_row<'a>(
         text(value)
             .size(12.5)
             .font(crate::fonts::mono())
-            .color(theme::TEXT),
+            .color(theme::TEXT)
+            .width(Length::Fill)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
 
     if let Some(action) = action {
-        line = line.push(Space::new().width(Length::Fill)).push(action);
+        line = line.push(action);
     }
 
     column![line, components::divider()]
@@ -341,10 +417,19 @@ fn conn_row<'a>(
 
 fn connect_dialog(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
+    let Some(base_url) = app.client_base_url() else {
+        return dialog_card(
+            lang.connect_title(),
+            None,
+            text(phase_label(&lang, app.phase))
+                .size(13)
+                .color(theme::MUTED)
+                .into(),
+        );
+    };
     let profile = app
-        .running_profile()
-        .or_else(|| Some(app.selected_profile()))
-        .expect("at least one profile");
+        .runtime_profile()
+        .unwrap_or_else(|| app.selected_profile());
     let configured = !app.service_api_key.trim().is_empty();
     let key = if !configured {
         lang.connect_not_set().to_owned()
@@ -359,18 +444,13 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
     } else {
         "  -H \"Authorization: Bearer %STRATA_API_KEY%\" ^\n".to_owned()
     };
-    let base_url = app
-        .client_base_url()
-        .unwrap_or_else(|| profile.client_url());
+    let model_id = profile.model_id();
     let sample = format!(
-        "curl {} ^\n{}  -H \"Content-Type: application/json\" ^\n  -d \"{{\\\"model\\\":\\\"{}\\\",\\\"messages\\\":[{{\\\"role\\\":\\\"user\\\",\\\"content\\\":\\\"hi\\\"}}]}}\"",
-        format!("{base_url}/chat/completions"),
-        auth_line,
-        profile.model_id()
+        "curl {base_url}/chat/completions ^\n{auth_line}  -H \"Content-Type: application/json\" ^\n  -d \"{{\\\"model\\\":\\\"{model_id}\\\",\\\"messages\\\":[{{\\\"role\\\":\\\"user\\\",\\\"content\\\":\\\"hi\\\"}}]}}\"",
     );
 
     let lan_row: Element<'_, Message> = if profile.scope == Scope::Lan {
-        match crate::platform::lan_ipv4() {
+        match &app.connect_lan_ip {
             Some(ip) => {
                 let lan_url = format!("http://{ip}:{}/v1", profile.port);
                 conn_row(
@@ -389,19 +469,7 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
         Space::new().height(Length::Fixed(0.0)).into()
     };
 
-    let status = components::badge(
-        match app.phase {
-            crate::model::ServicePhase::Ready => lang.service_ready(),
-            crate::model::ServicePhase::Unready => lang.service_unready(),
-            crate::model::ServicePhase::Starting => lang.service_starting(),
-            crate::model::ServicePhase::Stopping => lang.service_stopping(),
-            crate::model::ServicePhase::Stopped => lang.service_stopped(),
-            crate::model::ServicePhase::NotConfigured => lang.service_not_configured(),
-            crate::model::ServicePhase::External => lang.service_external(),
-            crate::model::ServicePhase::Unknown => lang.service_unknown(),
-        },
-        app.phase.tone(),
-    );
+    let status = components::badge(phase_label(&lang, app.phase), app.phase.tone());
     let scope = components::badge(
         if profile.scope == Scope::Lan {
             lang.label_lan()
@@ -438,11 +506,8 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
         ),
         conn_row(
             lang.connect_model_id(),
-            profile.model_id(),
-            Some(small(
-                lang.action_copy(),
-                Message::CopyText(profile.model_id())
-            )),
+            model_id.clone(),
+            Some(small(lang.action_copy(), Message::CopyText(model_id))),
         ),
         lan_row,
         conn_row(lang.connect_key(), key, key_action),
@@ -451,6 +516,7 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
             text(sample.clone())
                 .size(11.5)
                 .font(crate::fonts::mono())
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                 .color(iced::Color::from_rgb8(0xBD, 0xE8, 0xC7)),
         )
         .style(theme::readout)
@@ -533,7 +599,7 @@ fn confirm_remove_profile_dialog(app: &App) -> Element<'_, Message> {
         row![
             Space::new().width(Length::Fill),
             secondary(lang.action_cancel(), Message::CloseDialog),
-            components::danger(lang.action_remove(), Message::ConfirmRemoveProfile),
+            components::danger(lang.delete_profile(), Message::ConfirmRemoveProfile),
         ]
         .spacing(8),
     ]
@@ -702,7 +768,14 @@ fn history_dialog(app: &App) -> Element<'_, Message> {
         text(lang.history_desc()).size(12.0).color(theme::MUTED),
         content,
         row![
-            small(lang.action_check_update(), Message::CheckUpdates),
+            components::small_maybe(
+                if app.checking_updates {
+                    lang.checking_updates()
+                } else {
+                    lang.action_check_update()
+                },
+                (!app.engine_busy && !app.checking_updates).then_some(Message::CheckUpdates),
+            ),
             Space::new().width(Length::Fill),
             secondary(lang.action_close(), Message::CloseDialog),
         ]
@@ -851,11 +924,11 @@ fn plan_row<'a>(
     .into()
 }
 
-fn tasks_layer(app: &App) -> Element<'_, Message> {
+fn task_strip(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let mut list = column![].spacing(8);
+    let mut list = row![].spacing(8);
 
-    for task in &app.tasks {
+    for task in app.tasks.iter().rev() {
         let (label, tone, color) = match task.state {
             TaskState::Running => (lang.task_running(), Tone::Warning, theme::WARNING),
             TaskState::Done => (lang.task_done(), Tone::Success, theme::SUCCESS),
@@ -864,7 +937,7 @@ fn tasks_layer(app: &App) -> Element<'_, Message> {
 
         let mut card = column![
             row![
-                text(task.title.clone())
+                text(&task.title)
                     .size(12.5)
                     .font(crate::fonts::semibold())
                     .color(theme::TEXT),
@@ -873,34 +946,46 @@ fn tasks_layer(app: &App) -> Element<'_, Message> {
             ]
             .spacing(8)
             .align_y(Alignment::Center),
-            text(task.detail.clone()).size(11.0).color(theme::MUTED),
+            container(
+                scrollable(
+                    text(&task.detail)
+                        .size(11.0)
+                        .color(theme::MUTED)
+                        .width(Length::Fill)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                )
+                .style(theme::scroll),
+            )
+            .max_height(44),
         ]
         .spacing(5);
 
         if task.state == TaskState::Running {
             match task.progress {
                 Some(progress) => {
-                    card = card.push(
-                        progress_bar(0.0..=100.0, progress.percent.clamp(0.0, 100.0))
-                            .girth(Length::Fixed(5.0))
-                            .style(theme::bar(color)),
-                    );
-                    card = card.push(
-                        text(progress_text(&lang, &progress))
-                            .size(10.0)
-                            .font(crate::fonts::mono())
-                            .color(theme::SOFT),
-                    );
+                    if progress.total_bytes > 0 && !progress.verifying {
+                        card = card.push(
+                            progress_bar(0.0..=100.0, progress.percent.clamp(0.0, 100.0))
+                                .girth(Length::Fixed(5.0))
+                                .style(theme::bar(color)),
+                        );
+                    }
+                    if let Some(detail) = progress_text(&lang, &progress) {
+                        card = card.push(
+                            text(detail)
+                                .size(10.0)
+                                .font(crate::fonts::mono())
+                                .color(theme::SOFT),
+                        );
+                    }
                 }
-                None => {
-                    card = card.push(indeterminate(app.pulse, color));
-                }
+                None => {}
             }
         }
 
         card = card.push(
             row![
-                text(task_elapsed(task, app.tick))
+                text(task_elapsed(task))
                     .size(10.0)
                     .font(crate::fonts::mono())
                     .color(theme::SOFT),
@@ -929,25 +1014,32 @@ fn tasks_layer(app: &App) -> Element<'_, Message> {
         );
     }
 
-    container(list)
+    let direction = scrollable::Direction::Horizontal(
+        scrollable::Scrollbar::default()
+            .width(5)
+            .scroller_width(5)
+            .spacing(4),
+    );
+    container(scrollable(list).direction(direction).style(theme::scroll))
         .width(Length::Fill)
-        .height(Length::Fill)
         .align_x(Alignment::End)
-        .align_y(Alignment::Start)
-        .padding(Padding {
-            top: 12.0,
-            right: 16.0,
-            bottom: 0.0,
-            left: 0.0,
-        })
+        .padding(Padding::from([8.0, 24.0]))
         .into()
 }
 
-fn progress_text(lang: &crate::i18n::Lang, progress: &TaskProgress) -> String {
+fn progress_text(lang: &crate::i18n::Lang, progress: &TaskProgress) -> Option<String> {
     if progress.verifying {
-        return format!("{} {:.0}%", lang.task_verifying(), progress.percent);
+        return Some(lang.task_verifying().to_owned());
     }
-    let mut parts = vec![format!("{:.0}%", progress.percent.clamp(0.0, 100.0))];
+    let mut parts = Vec::new();
+    if progress.total_bytes > 0 {
+        parts.push(format!("{:.0}%", progress.percent.clamp(0.0, 100.0)));
+    } else if progress.done_bytes > 0 {
+        parts.push(format!(
+            "{:.1} MB",
+            progress.done_bytes as f64 / 1_000_000.0
+        ));
+    }
     if progress.speed_bps >= 1_000_000 {
         parts.push(format!(
             "{:.1} MB/s",
@@ -956,45 +1048,30 @@ fn progress_text(lang: &crate::i18n::Lang, progress: &TaskProgress) -> String {
     } else if progress.speed_bps > 0 {
         parts.push(format!("{:.0} KB/s", progress.speed_bps as f64 / 1_000.0));
     }
-    if let Some(eta) = progress.eta_s.filter(|eta| *eta > 0) {
+    if let Some(eta) = progress
+        .eta_s
+        .filter(|eta| progress.total_bytes > 0 && *eta > 0)
+    {
         parts.push(if eta >= 60 {
             format!("{} {} min", lang.task_remaining(), eta / 60)
         } else {
             format!("{} {} s", lang.task_remaining(), eta)
         });
     }
-    parts.join(" · ")
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-fn task_elapsed(task: &TaskNotice, now: u64) -> String {
-    let secs = task.ended.unwrap_or(now).saturating_sub(task.started);
+fn task_elapsed(task: &TaskNotice) -> String {
+    let secs = task
+        .ended
+        .unwrap_or_else(std::time::Instant::now)
+        .saturating_duration_since(task.started)
+        .as_secs();
     if secs >= 60 {
         format!("{}m {:02}s", secs / 60, secs % 60)
     } else {
         format!("{secs}s")
     }
-}
-
-fn indeterminate(pulse: u16, color: iced::Color) -> Element<'static, Message> {
-    const STEPS: u16 = 18;
-    let pos = pulse % STEPS;
-    container(
-        row![
-            Space::new().width(Length::FillPortion(pos + 1)),
-            container(Space::new())
-                .style(theme::task_indicator(color))
-                .width(Length::Fixed(56.0))
-                .height(Length::Fixed(3.0)),
-            Space::new().width(Length::FillPortion(STEPS - pos)),
-        ]
-        .height(Length::Fixed(5.0))
-        .align_y(Alignment::Center),
-    )
-    .style(theme::task_track)
-    .width(Length::Fill)
-    .height(Length::Fixed(5.0))
-    .padding(Padding::from([1.0, 0.0]))
-    .into()
 }
 
 fn toast_layer(message: &str) -> Element<'_, Message> {

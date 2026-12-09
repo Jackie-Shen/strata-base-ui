@@ -78,5 +78,3 @@ pub const CHIP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 pub const GEAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9BADBA" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 8 5v10l-8 5-8-5V7z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"##;
 
 pub const LOG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9BADBA" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg>"##;
-
-pub const COMPASS: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9BADBA" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m3 18 6-12 4 8 3-5 5 9z"/></svg>"##;

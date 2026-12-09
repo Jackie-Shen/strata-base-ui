@@ -11,73 +11,52 @@ use crate::ui::chart::{SparkChart, ThroughputChart};
 use crate::ui::components::{self, badge, divider, dot, primary_maybe, secondary_maybe};
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let lang = app.lang();
-
-    column![
-        page_head(app),
-        service_strip(app),
-        Space::new().height(Length::Fixed(12.0)),
+    let readings: Element<'_, Message> = if app.settings.window_width < 1020.0 {
+        column![throughput_card(app), memory_card(app)]
+            .spacing(12)
+            .into()
+    } else {
         row![throughput_card(app), memory_card(app)]
             .spacing(12)
-            .height(Length::Fixed(386.0)),
-        Space::new().height(Length::Fixed(12.0)),
-        text(lang.overview_note()).size(11.0).color(theme::SOFT),
-    ]
-    .spacing(0)
-    .width(Length::Fill)
-    .into()
+            .into()
+    };
+    column![service_strip(app), metrics_panel(app, readings)]
+        .spacing(12)
+        .width(Length::Fill)
+        .into()
 }
 
-fn page_head(app: &App) -> Element<'_, Message> {
+pub(super) fn header_action(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
+    if app.cli.is_some() {
+        return components::small_maybe(
+            lang.action_refresh(),
+            (!app.engine_busy).then_some(Message::RefreshEngines),
+        );
+    }
+    if !cfg!(debug_assertions) {
+        return badge(
+            if app.cli_state == crate::app::CliState::Checking {
+                lang.cli_checking()
+            } else {
+                lang.cli_missing()
+            },
+            Tone::Neutral,
+        );
+    }
     let options: Vec<&'static str> = Scenario::ALL
         .iter()
         .map(|scenario| scenario_label(&lang, *scenario))
         .collect();
     let selected = scenario_label(&lang, app.scenario);
 
-    row![
-        column![
-            text(lang.overview_eyebrow())
-                .size(9.5)
-                .font(crate::fonts::mono())
-                .color(theme::SOFT),
-            text(lang.overview_title())
-                .size(27.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
-        ]
-        .spacing(2),
-        Space::new().width(Length::Fill),
-        row![
-            if app.cli.is_some() {
-                components::small(lang.action_refresh(), Message::RefreshEngines)
-            } else {
-                container(
-                    pick_list(options, Some(selected), move |value| {
-                        Message::SetScenario(scenario_from_label(&Lang::new(app.locale), value))
-                    })
-                    .text_size(12)
-                    .padding([5, 8])
-                    .style(theme::pick)
-                    .width(Length::Fixed(150.0)),
-                )
-                .style(theme::readout)
-                .padding([2, 4])
-                .into()
-            },
-            crate::ui::locale_toggle(app),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-    ]
-    .align_y(Alignment::Center)
-    .padding(iced::Padding {
-        top: 0.0,
-        right: 0.0,
-        bottom: 14.0,
-        left: 0.0,
+    pick_list(options, Some(selected), move |value| {
+        Message::SetScenario(scenario_from_label(&Lang::new(app.locale), value))
     })
+    .text_size(12)
+    .padding([5, 8])
+    .style(theme::pick)
+    .width(Length::Fixed(150.0))
     .into()
 }
 
@@ -102,7 +81,6 @@ fn scenario_from_label(lang: &Lang, label: &str) -> Scenario {
 fn service_strip(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
     let ready = app.phase == ServicePhase::Ready;
-    let running = app.phase.is_ready();
     let tone = app.phase.tone();
     let title = match app.phase {
         ServicePhase::NotConfigured => lang.service_not_configured(),
@@ -116,9 +94,9 @@ fn service_strip(app: &App) -> Element<'_, Message> {
     };
 
     let profile = app
-        .running_profile()
-        .or_else(|| Some(app.selected_profile()))
-        .expect("profile exists");
+        .runtime_profile()
+        .unwrap_or_else(|| app.selected_profile());
+    let quick_start = app.quick_start_profile();
 
     let active = matches!(
         app.phase,
@@ -140,6 +118,12 @@ fn service_strip(app: &App) -> Element<'_, Message> {
                 lang.label_lan()
             }
         )
+    } else if matches!(
+        app.phase,
+        ServicePhase::Stopped | ServicePhase::NotConfigured
+    ) && let Some((_, profile)) = quick_start
+    {
+        format!("{}：{}", lang.service_next_profile(), profile.name)
     } else {
         match app.phase {
             ServicePhase::NotConfigured => lang.service_not_configured_hint(),
@@ -180,12 +164,20 @@ fn service_strip(app: &App) -> Element<'_, Message> {
     );
 
     let action = match app.phase {
-        ServicePhase::Ready | ServicePhase::Unready => {
-            components::danger(lang.action_pause(), Message::ServiceAction)
-        }
+        ServicePhase::Ready | ServicePhase::Unready => components::danger_maybe(
+            lang.action_pause(),
+            (!app.unloading()).then_some(Message::ServiceAction),
+        ),
         ServicePhase::External => primary_maybe(lang.action_start(), None),
         ServicePhase::Starting | ServicePhase::Stopping => primary_maybe(lang.action_start(), None),
-        _ => primary_maybe(lang.action_start(), Some(Message::ServiceAction)),
+        _ => primary_maybe(
+            if quick_start.is_some() {
+                lang.action_start()
+            } else {
+                lang.nav_models()
+            },
+            Some(Message::ServiceAction),
+        ),
     };
 
     let main = row![
@@ -196,15 +188,16 @@ fn service_strip(app: &App) -> Element<'_, Message> {
                     .size(19.0)
                     .font(crate::fonts::semibold())
                     .color(theme::TEXT),
-                text(subtitle).size(12.0).color(theme::MUTED),
+                text(subtitle)
+                    .size(12.0)
+                    .color(theme::MUTED)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
             ]
-            .spacing(1),
+            .spacing(3)
+            .width(Length::Fill),
         ]
         .spacing(12)
         .align_y(Alignment::Center),
-        Space::new().width(Length::Fill),
-        endpoint,
-        connect,
         action,
     ]
     .spacing(8)
@@ -213,7 +206,7 @@ fn service_strip(app: &App) -> Element<'_, Message> {
     let facts = row![
         fact(
             lang.fact_model(),
-            if running {
+            if ready {
                 profile.model.clone()
             } else {
                 "—".into()
@@ -222,7 +215,7 @@ fn service_strip(app: &App) -> Element<'_, Message> {
         vertical(),
         fact(
             lang.fact_quant(),
-            if running {
+            if ready {
                 profile.quant.clone()
             } else {
                 "—".into()
@@ -231,7 +224,7 @@ fn service_strip(app: &App) -> Element<'_, Message> {
         vertical(),
         fact(
             lang.fact_context(),
-            if running {
+            if ready {
                 profile.context_label()
             } else {
                 "—".into()
@@ -240,10 +233,8 @@ fn service_strip(app: &App) -> Element<'_, Message> {
         vertical(),
         fact(
             lang.fact_engine(),
-            if running && !app.engine_version.is_empty() {
+            if ready && !app.engine_version.is_empty() {
                 format!("v{}", app.engine_version)
-            } else if running {
-                lang.label_running().into()
             } else {
                 "—".into()
             }
@@ -251,21 +242,26 @@ fn service_strip(app: &App) -> Element<'_, Message> {
         vertical(),
         fact(
             lang.fact_uptime(),
-            if running {
+            if ready && app.telemetry_fresh() {
                 fmt_duration(app.uptime_secs)
             } else {
                 "—".into()
             }
         ),
     ]
-    .padding(iced::Padding {
-        top: 10.0,
-        right: 0.0,
-        bottom: 0.0,
-        left: 0.0,
-    });
+    .spacing(8);
 
-    let content = column![main, divider(), facts].spacing(11);
+    let mut content = column![main].spacing(12);
+    if ready {
+        content = content
+            .push(
+                row![endpoint, connect]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+            )
+            .push(divider())
+            .push(facts);
+    }
 
     if ready {
         components::accent_panel(content)
@@ -283,7 +279,8 @@ fn fact<'a>(label: &'a str, value: String) -> Element<'a, Message> {
         text(value)
             .size(13.0)
             .font(crate::fonts::semibold())
-            .color(theme::TEXT),
+            .color(theme::TEXT)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
     ]
     .spacing(3)
     .width(Length::Fill)
@@ -305,35 +302,30 @@ fn vertical<'a>() -> Element<'a, Message> {
 
 fn throughput_card(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let ready = app.phase == ServicePhase::Ready;
-
-    let decode_now = app.metrics.decode.back().copied().unwrap_or(0.0);
-    let prefill_now = app.metrics.prefill.back().copied().unwrap_or(0.0);
+    let ready = app.phase == ServicePhase::Ready && app.telemetry_fresh();
 
     let chart = canvas(ThroughputChart {
-        decode: app.metrics.decode.iter().copied().collect(),
-        prefill: app.metrics.prefill.iter().copied().collect(),
+        decode: &app.metrics.decode,
+        prefill: &app.metrics.prefill,
+        revision: app.chart_revision,
         live: ready,
         decode_label: lang.decode_label(),
         prefill_label: lang.prefill_label(),
     })
     .width(Length::Fill)
-    .height(Length::Fixed(176.0));
+    .height(Length::Fixed(if app.settings.window_width < 1020.0 {
+        140.0
+    } else {
+        160.0
+    }));
 
     let head = row![
-        column![
-            text(lang.telemetry())
-                .size(9.5)
-                .font(crate::fonts::mono())
-                .color(theme::SOFT),
-            text(lang.runtime_metrics())
-                .size(16.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
-        ]
-        .spacing(1),
+        text(lang.throughput_title())
+            .size(15.0)
+            .font(crate::fonts::semibold())
+            .color(theme::TEXT),
         Space::new().width(Length::Fill),
-        text(lang.last_60()).size(11.0).color(theme::SOFT),
+        text(lang.chart_hint()).size(10.0).color(theme::SOFT),
     ]
     .align_y(Alignment::Start);
 
@@ -341,62 +333,67 @@ fn throughput_card(app: &App) -> Element<'_, Message> {
         legend_item(
             theme::ACCENT,
             lang.decode_label(),
-            format!("{decode_now:.1}"),
+            app.metrics.decode.back().map(|value| format!("{value:.1}")),
             lang.tok_s(),
             ready
         ),
         legend_item(
             theme::BLUE,
             lang.prefill_label(),
-            format!("{prefill_now:.0}"),
+            app.metrics
+                .prefill
+                .back()
+                .map(|value| format!("{value:.0}")),
             lang.tok_s(),
             ready
         ),
-        Space::new().width(Length::Fill),
-        text(lang.chart_hint()).size(10.0).color(theme::SOFT),
     ]
     .spacing(16)
     .align_y(Alignment::Center);
 
-    let stats = session_stats(app);
+    container(column![head, legend, chart,].spacing(9))
+        .style(theme::readout)
+        .padding(12)
+        .width(Length::FillPortion(3))
+        .into()
+}
 
-    container(
+fn metrics_panel<'a>(app: &'a App, readings: Element<'a, Message>) -> Element<'a, Message> {
+    let lang = app.lang();
+    let phase = if app.phase == ServicePhase::Ready {
+        if app.telemetry_fresh() {
+            badge(lang.telemetry_live(), Tone::Success)
+        } else if app.last_telemetry_sample.is_some() {
+            badge(lang.label_stale(), Tone::Warning)
+        } else {
+            badge(lang.label_unknown(), Tone::Neutral)
+        }
+    } else {
+        badge(lang.label_local_hardware(), Tone::Neutral)
+    };
+    components::panel(
         column![
-            head,
-            legend,
-            chart,
             row![
-                text("−60 s")
-                    .size(10.0)
-                    .font(crate::fonts::mono())
-                    .color(theme::SOFT),
-                Space::new().width(Length::Fill),
-                text(lang.chart_hint())
-                    .size(10.0)
-                    .font(crate::fonts::mono())
-                    .color(theme::SOFT),
-                Space::new().width(Length::Fill),
-                text(lang.now())
-                    .size(10.0)
-                    .font(crate::fonts::mono())
-                    .color(theme::SOFT),
-            ],
+                text(lang.runtime_metrics())
+                    .size(17)
+                    .font(crate::fonts::semibold())
+                    .color(theme::TEXT)
+                    .width(Length::Fill),
+                phase,
+            ]
+            .align_y(Alignment::Center),
+            readings,
             divider(),
-            stats,
+            session_stats(app),
         ]
-        .spacing(9),
+        .spacing(12),
     )
-    .style(theme::panel)
-    .padding(16)
-    .width(Length::FillPortion(3))
-    .height(Length::Fill)
-    .into()
 }
 
 fn legend_item<'a>(
     color: iced::Color,
     label: &'a str,
-    value: String,
+    value: Option<String>,
     unit: &'a str,
     ready: bool,
 ) -> Element<'a, Message> {
@@ -413,7 +410,7 @@ fn legend_item<'a>(
                 ..container::Style::default()
             }),
         text(label).size(11.0).color(theme::MUTED),
-        text(if ready { value } else { "—".to_owned() })
+        text(value.filter(|_| ready).unwrap_or_else(|| "—".to_owned()))
             .size(16.0)
             .font(crate::fonts::mono())
             .color(theme::TEXT),
@@ -426,7 +423,8 @@ fn legend_item<'a>(
 
 fn session_stats(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let ready = app.phase.is_ready() && app.metrics.ram_total > 0.0;
+    let ready =
+        app.phase == ServicePhase::Ready && app.telemetry_fresh() && app.metrics.has_session_stats;
     let metrics = &app.metrics;
     let dash = lang.no_data().to_owned();
 
@@ -512,8 +510,7 @@ fn stat<'a>(label: &'a str, value: String, extra: Option<String>) -> Element<'a,
 
 fn memory_card(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let service_ready = app.phase.is_ready();
-    let has_local = app.metrics.ram_total > 0.0;
+    let service_ready = app.phase == ServicePhase::Ready && app.telemetry_fresh();
     let metrics = &app.metrics;
 
     let ram_pct = (metrics.ram_used / metrics.ram_total.max(0.1) * 100.0).round();
@@ -526,7 +523,7 @@ fn memory_card(app: &App) -> Element<'_, Message> {
         metrics.ram_total,
         ram_pct,
         theme::BLUE,
-        metrics.ram_total > 0.0,
+        metrics.ram_total > 0.0 && (!app.phase.is_ready() || app.telemetry_fresh()),
         lang.used_suffix(),
         lang.total_capacity(),
     );
@@ -550,7 +547,7 @@ fn memory_card(app: &App) -> Element<'_, Message> {
                 .font(crate::fonts::semibold())
                 .color(theme::TEXT),
             Space::new().width(Length::Fill),
-            text(if service_ready {
+            text(if service_ready && metrics.pcie_lanes > 0 {
                 format!("{:.1} MB/s", metrics.pcie_mbps)
             } else {
                 "—".to_owned()
@@ -561,12 +558,13 @@ fn memory_card(app: &App) -> Element<'_, Message> {
         ]
         .align_y(Alignment::Center),
         canvas(SparkChart {
-            values: metrics.pcie_history.iter().copied().collect(),
-            color: theme::BLUE,
+            values: &metrics.pcie_history,
+            revision: app.chart_revision,
+            live: service_ready,
         })
         .width(Length::Fill)
         .height(Length::Fixed(26.0)),
-        text(if service_ready {
+        text(if service_ready && metrics.pcie_lanes > 0 {
             lang.pcie_link()
                 .replace("{gen}", &metrics.pcie_gen.to_string())
                 .replace("{lane}", &metrics.pcie_lanes.to_string())
@@ -581,58 +579,21 @@ fn memory_card(app: &App) -> Element<'_, Message> {
 
     container(
         column![
-            row![
-                column![
-                    text(lang.telemetry())
-                        .size(9.5)
-                        .font(crate::fonts::mono())
-                        .color(theme::SOFT),
-                    text(lang.memory_bus())
-                        .size(16.0)
-                        .font(crate::fonts::semibold())
-                        .color(theme::TEXT),
-                ]
-                .spacing(1),
-                Space::new().width(Length::Fill),
-                {
-                    let stale = service_ready && metrics.sample_age_secs > 4;
-                    badge(
-                        if !has_local {
-                            lang.label_unknown()
-                        } else if !service_ready {
-                            lang.label_local_hardware()
-                        } else if stale {
-                            lang.label_stale()
-                        } else {
-                            lang.label_idle()
-                        },
-                        if stale { Tone::Warning } else { Tone::Neutral },
-                    )
-                },
-            ]
-            .align_y(Alignment::Start),
-            Space::new().height(Length::Fixed(4.0)),
+            text(lang.memory_bus())
+                .size(15.0)
+                .font(crate::fonts::semibold())
+                .color(theme::TEXT),
             ram,
             divider(),
             vram,
             divider(),
             pcie,
-            Space::new().height(Length::Fill),
-            text(if service_ready {
-                lang.sample_hz()
-            } else {
-                lang.sample_hz_local()
-            })
-            .size(10.0)
-            .font(crate::fonts::mono())
-            .color(theme::SOFT),
         ]
         .spacing(7),
     )
-    .style(theme::panel)
-    .padding(16)
+    .style(theme::readout)
+    .padding(12)
     .width(Length::FillPortion(2))
-    .height(Length::Fill)
     .into()
 }
 

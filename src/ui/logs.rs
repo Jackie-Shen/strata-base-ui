@@ -1,51 +1,26 @@
 //! 日志与诊断：运行时、模型状态与有界控制台输出。
 
-use iced::widget::{Space, column, container, row, scrollable, text};
+use iced::widget::{Space, column, container, rich_text, row, scrollable, span, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
-use crate::model::{LogLevel, Tone, fmt_duration};
+use crate::model::{LogLevel, ServicePhase, Tone, fmt_duration};
 use crate::theme;
-use crate::ui::components::{badge, divider, small};
+use crate::ui::components::{badge, divider};
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    column![
-        page_head(app),
+    let diagnostics: Element<'_, Message> = if app.settings.window_width < 1000.0 {
+        column![cli_panel(app), model_panel(app)].spacing(12).into()
+    } else {
         row![cli_panel(app), model_panel(app)]
             .spacing(12)
-            .align_y(Alignment::Start),
-        Space::new().height(Length::Fixed(12.0)),
-        console(app),
-    ]
-    .width(Length::Fill)
-    .into()
-}
-
-fn page_head(app: &App) -> Element<'_, Message> {
-    let lang = app.lang();
-    row![
-        column![
-            text(lang.logs_eyebrow())
-                .size(9.5)
-                .font(crate::fonts::mono())
-                .color(theme::SOFT),
-            text(lang.logs_title())
-                .size(27.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
-            text(lang.logs_desc()).size(11.5).color(theme::MUTED),
-        ]
-        .spacing(2),
-        crate::ui::locale_toggle(app),
-    ]
-    .align_y(Alignment::Start)
-    .padding(Padding {
-        top: 0.0,
-        right: 0.0,
-        bottom: 14.0,
-        left: 0.0,
-    })
-    .into()
+            .align_y(Alignment::Start)
+            .into()
+    };
+    column![diagnostics, console(app)]
+        .spacing(12)
+        .width(Length::Fill)
+        .into()
 }
 
 fn cli_panel(app: &App) -> Element<'_, Message> {
@@ -104,21 +79,10 @@ fn cli_panel(app: &App) -> Element<'_, Message> {
 fn model_panel(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
     let profile = app
-        .running_profile()
-        .or_else(|| Some(app.selected_profile()))
-        .expect("profile");
-
+        .runtime_profile()
+        .unwrap_or_else(|| app.selected_profile());
     let phase_tone = app.phase.tone();
-    let phase = match app.phase {
-        crate::model::ServicePhase::Ready => lang.service_ready(),
-        crate::model::ServicePhase::Unready => lang.service_unready(),
-        crate::model::ServicePhase::Starting => lang.service_starting(),
-        crate::model::ServicePhase::Stopping => lang.service_stopping(),
-        crate::model::ServicePhase::Stopped => lang.service_stopped(),
-        crate::model::ServicePhase::NotConfigured => lang.service_not_configured(),
-        crate::model::ServicePhase::External => lang.service_external(),
-        crate::model::ServicePhase::Unknown => lang.service_unknown(),
-    };
+    let phase = super::phase_label(&lang, app.phase);
 
     container(
         column![
@@ -143,17 +107,13 @@ fn model_panel(app: &App) -> Element<'_, Message> {
             ),
             status_row(
                 lang.model_service(),
-                &if app.phase.is_ready() {
-                    format!(
-                        "{} · {} · {}",
-                        if app.phase == crate::model::ServicePhase::Ready {
-                            lang.service_ready()
-                        } else {
-                            lang.service_unready()
-                        },
-                        app.client_base_url().unwrap_or_else(|| "—".to_owned()),
-                        fmt_duration(app.uptime_secs)
-                    )
+                &if app.phase == ServicePhase::Ready {
+                    let url = app.client_base_url().unwrap_or_else(|| "—".to_owned());
+                    if app.telemetry_fresh() {
+                        format!("{url} · {}", fmt_duration(app.uptime_secs))
+                    } else {
+                        url
+                    }
                 } else {
                     lang.no_data().to_owned()
                 },
@@ -208,44 +168,31 @@ fn status_row<'a>(label: &'a str, value: &str) -> Element<'a, Message> {
 fn console(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
 
-    let mut lines = column![].spacing(1);
+    let mut lines = Vec::with_capacity(app.logs.len() * 4);
     for line in &app.logs {
-        let color = level_color(line.level);
-        let mut line_row = row![].spacing(10).align_y(Alignment::Start);
-        if !line.time.is_empty() {
-            line_row = line_row.push(
-                text(&line.time)
-                    .size(11.0)
-                    .font(crate::fonts::mono())
-                    .color(theme::SOFT)
-                    .width(Length::Fixed(58.0)),
-            );
-        } else {
-            line_row = line_row.push(Space::new().width(Length::Fixed(58.0)));
-        }
-        line_row = line_row.push(
-            text(level_label(line.level))
-                .size(11.0)
-                .font(crate::fonts::mono())
-                .color(color)
-                .width(Length::Fixed(46.0)),
+        lines.push(span(format!("{:9}", line.time)).color(theme::SOFT));
+        lines.push(span(format!("{:6}", level_label(line.level))).color(level_color(line.level)));
+        lines.push(
+            span(line.text.as_str()).color(if line.level == LogLevel::Command {
+                theme::ACCENT
+            } else {
+                theme::TEXT
+            }),
         );
-        line_row = line_row.push(
-            text(&line.text)
-                .size(11.5)
-                .font(crate::fonts::mono())
-                .color(if line.level == LogLevel::Command {
-                    theme::ACCENT
-                } else {
-                    iced::Color::from_rgb8(0xC7, 0xD4, 0xCC)
-                }),
-        );
-        lines = lines.push(line_row);
+        lines.push(span("\n"));
     }
 
     if app.logs.is_empty() {
-        lines = lines.push(text("—").size(12.0).color(theme::SOFT));
+        lines.push(span(lang.logs_empty()).color(theme::SOFT));
+    } else {
+        lines.pop();
     }
+    let lines = rich_text::<(), Message, _, _>(lines)
+        .font(crate::fonts::mono())
+        .size(12)
+        .line_height(1.4)
+        .width(Length::Fill)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph);
 
     let head = row![
         text(lang.console_title())
@@ -254,8 +201,14 @@ fn console(app: &App) -> Element<'_, Message> {
             .color(theme::TEXT),
         badge(lang.live_logs(), Tone::Neutral),
         Space::new().width(Length::Fill),
-        small(lang.action_copy(), Message::CopyLogs),
-        small(lang.action_clear(), Message::ClearLogs),
+        super::components::small_maybe(
+            lang.action_copy(),
+            (!app.logs.is_empty()).then_some(Message::CopyLogs)
+        ),
+        super::components::small_maybe(
+            lang.action_clear(),
+            (!app.logs.is_empty()).then_some(Message::ClearLogs)
+        ),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -273,7 +226,10 @@ fn console(app: &App) -> Element<'_, Message> {
                 .width(Length::Fill),
             scrollable(container(lines).padding(Padding::from([10.0, 16.0])))
                 .style(theme::scroll)
-                .height(Length::Fixed(240.0)),
+                .anchor_bottom()
+                .height(Length::Fixed(
+                    (app.settings.window_height - 418.0).clamp(200.0, 640.0)
+                )),
         ]
         .spacing(0),
     )
@@ -311,7 +267,7 @@ mod tests {
 
     #[test]
     fn compact_path_keeps_the_tail() {
-        let full = r"C:\Users\shenz\AppData\Local\Strata\components\control\0.1.78\bin\strata.cmd";
+        let full = r"example-package\cli\components\control\0.1.78\bin\strata.cmd";
         assert_eq!(compact_path(full), r"…\0.1.78\bin\strata.cmd");
         assert_eq!(compact_path("—"), "—");
         assert_eq!(compact_path(r"D:\models\x.gguf"), r"D:\models\x.gguf");

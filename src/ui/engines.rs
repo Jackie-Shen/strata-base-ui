@@ -1,6 +1,6 @@
 //! 引擎：目录设置 + 按引擎族分组的版本列表，切换与回滚只在族内生效。
 
-use iced::widget::{Space, column, container, row, text, text_input};
+use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message, PathTarget};
@@ -12,7 +12,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
 
     let mut body = column![
-        page_head(app),
         directory_panel(app),
         Space::new().height(Length::Fixed(12.0)),
     ]
@@ -35,48 +34,10 @@ pub fn view(app: &App) -> Element<'_, Message> {
     body.width(Length::Fill).into()
 }
 
-fn page_head(app: &App) -> Element<'_, Message> {
-    let lang = app.lang();
-    row![
-        column![
-            text(lang.engines_eyebrow())
-                .size(9.5)
-                .font(crate::fonts::mono())
-                .color(theme::SOFT),
-            text(lang.engines_title())
-                .size(27.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
-            text(lang.engines_desc())
-                .size(11.5)
-                .color(theme::MUTED)
-                .width(Length::Fill),
-        ]
-        .spacing(2),
-        row![
-            crate::ui::locale_toggle(app),
-            small(lang.check_source(), Message::CheckUpdates),
-        ]
-        .spacing(7),
-    ]
-    .align_y(Alignment::Start)
-    .padding(Padding {
-        top: 0.0,
-        right: 0.0,
-        bottom: 14.0,
-        left: 0.0,
-    })
-    .into()
-}
-
 fn directory_panel(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
 
     let head = column![
-        text("ENGINE DIRECTORY")
-            .size(9.5)
-            .font(crate::fonts::mono())
-            .color(theme::SOFT),
         text(lang.engine_directory())
             .size(17.0)
             .font(crate::fonts::semibold())
@@ -86,22 +47,14 @@ fn directory_panel(app: &App) -> Element<'_, Message> {
     .spacing(2)
     .width(Length::Fill);
 
-    let controls = row![
-        text_input("D:\\Strata\\components", &app.settings.engine_dir)
-            .on_input(Message::EngineDir)
-            .padding(7)
-            .size(12.0)
-            .font(crate::fonts::mono())
-            .style(theme::input)
-            .width(Length::Fill),
-        small(
-            lang.action_choose_dir(),
-            Message::PickPath(PathTarget::EngineDir)
-        ),
-        small(lang.action_restore_default(), Message::RestoreEngineDir),
-    ]
-    .spacing(7)
-    .align_y(Alignment::Center);
+    let controls = components::directory_control(
+        &lang,
+        r"cli\components",
+        &app.settings.engine_dir,
+        Message::EngineDir,
+        PathTarget::EngineDir,
+        Some(Message::RestoreEngineDir),
+    );
 
     container(column![head, controls].spacing(11))
         .style(theme::panel)
@@ -113,11 +66,6 @@ fn directory_panel(app: &App) -> Element<'_, Message> {
 fn family_card<'a>(app: &App, family: &'a EngineFamily) -> Element<'a, Message> {
     let lang = app.lang();
 
-    let eyebrow = if family.shared {
-        "SHARED ENGINE · FAMILY QWEN"
-    } else {
-        "MODEL ENGINE · SHAPE Q4_LITE"
-    };
     let family_name = match family.component.as_str() {
         "strata-engine" => lang.engine_family_qwen(),
         "strata-q4-lite" => lang.engine_family_q4_lite(),
@@ -135,26 +83,16 @@ fn family_card<'a>(app: &App, family: &'a EngineFamily) -> Element<'a, Message> 
     {
         head_actions = head_actions.push(badge(lang.label_update_available(), Tone::Warning));
     }
-    head_actions = head_actions.push(small(lang.action_check_update(), Message::CheckUpdates));
-
     let head = row![
         column![
-            text(eyebrow)
-                .size(9.5)
+            text(family_name)
+                .size(17.0)
+                .font(crate::fonts::semibold())
+                .color(theme::TEXT),
+            text(&family.component)
+                .size(11)
                 .font(crate::fonts::mono())
                 .color(theme::SOFT),
-            row![
-                text(family_name)
-                    .size(17.0)
-                    .font(crate::fonts::semibold())
-                    .color(theme::TEXT),
-                text(format!("{} {}", lang.component(), family.component))
-                    .size(10.5)
-                    .font(crate::fonts::mono())
-                    .color(theme::SOFT),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
             text(&family.description).size(11.5).color(theme::MUTED),
         ]
         .spacing(2)
@@ -228,7 +166,6 @@ fn version_row<'a>(app: &App, shared: bool, version: &'a EngineVersion) -> Eleme
             .font(crate::fonts::mono())
             .color(theme::TEXT),
         badge(badge_label, tone),
-        text(&version.detail).size(11.0).color(theme::SOFT),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -243,23 +180,25 @@ fn version_row<'a>(app: &App, shared: bool, version: &'a EngineVersion) -> Eleme
                 lang.view_plan(),
                 Message::OpenDialog(crate::app::Dialog::UpdatePlan)
             ),
-            components::primary(lang.download_install(), Message::InstallUpdate),
+            components::primary_maybe(
+                lang.download_install(),
+                (!app.engine_busy).then_some(Message::InstallUpdate),
+            ),
         ]
         .spacing(6)
         .into(),
-        EngineState::Active => row![small(
+        EngineState::Active => components::small_maybe(
             lang.verify_files(),
-            Message::VerifyEngine(version.raw.clone()),
-        )]
-        .into(),
+            (!app.engine_busy).then(|| Message::VerifyEngine(version.raw.clone())),
+        ),
         EngineState::Retained => row![
-            small(
+            components::small_maybe(
                 lang.rollback_to(),
-                Message::UseEngine(version.raw.clone(), shared),
+                (!app.engine_busy).then(|| Message::UseEngine(version.raw.clone(), shared)),
             ),
-            small(
+            components::small_maybe(
                 lang.delete_old(),
-                Message::RequestRemoveEngine(version.raw.clone()),
+                (!app.engine_busy).then(|| Message::RequestRemoveEngine(version.raw.clone())),
             ),
         ]
         .spacing(6)
@@ -269,6 +208,7 @@ fn version_row<'a>(app: &App, shared: bool, version: &'a EngineVersion) -> Eleme
     row![
         column![
             version_line,
+            text(&version.detail).size(11.0).color(theme::SOFT),
             text(&version.note).size(11.0).color(theme::MUTED),
         ]
         .spacing(3)

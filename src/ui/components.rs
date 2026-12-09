@@ -1,9 +1,10 @@
 //! 复用控件：卡片、徽标、按钮、字段、分隔线与状态点。
 
-use iced::widget::{Space, button, column, container, row, text};
+use iced::widget::{Space, button, column, container, row, text, text_input};
 use iced::{Background, Border, Element, Length, Padding};
 
-use crate::app::Message;
+use crate::app::{Message, PathTarget};
+use crate::i18n::Lang;
 use crate::model::Tone;
 use crate::theme;
 
@@ -202,6 +203,32 @@ pub fn field<'a>(
     .spacing(5)
     .width(Length::Fill)
     .into()
+}
+
+pub fn directory_control<'a>(
+    lang: &Lang,
+    placeholder: &'a str,
+    value: &str,
+    edit: impl Fn(String) -> Message + 'a,
+    target: PathTarget,
+    restore: Option<Message>,
+) -> Element<'a, Message> {
+    let mut controls = row![
+        text_input(placeholder, value)
+            .on_input(edit)
+            .padding(8)
+            .size(12)
+            .font(crate::fonts::mono())
+            .style(theme::input)
+            .width(Length::Fill),
+        small(lang.action_choose_dir(), Message::PickPath(target)),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center);
+    if let Some(restore) = restore {
+        controls = controls.push(small(lang.action_restore_default(), restore));
+    }
+    controls.into()
 }
 
 pub fn section_title<'a>(label: impl Into<String>) -> Element<'a, Message> {

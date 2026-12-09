@@ -14,17 +14,15 @@ pub enum Page {
     Engines,
     Settings,
     Logs,
-    Setup,
 }
 
 impl Page {
-    pub const ALL: [Page; 6] = [
+    pub const ALL: [Page; 5] = [
         Page::Overview,
         Page::Models,
         Page::Engines,
         Page::Settings,
         Page::Logs,
-        Page::Setup,
     ];
 
     pub fn icon(self) -> &'static [u8] {
@@ -34,7 +32,6 @@ impl Page {
             Page::Engines => crate::icons::CHIP,
             Page::Settings => crate::icons::GEAR,
             Page::Logs => crate::icons::LOG,
-            Page::Setup => crate::icons::COMPASS,
         }
     }
 }
@@ -268,7 +265,7 @@ pub struct Metrics {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_tokens: u64,
-    pub sample_age_secs: u32,
+    pub has_session_stats: bool,
 }
 
 impl Default for Metrics {
@@ -301,7 +298,7 @@ impl Default for Metrics {
             input_tokens: 14_201,
             output_tokens: 4_441,
             cached_tokens: 3_120,
-            sample_age_secs: 0,
+            has_session_stats: true,
         }
     }
 }
@@ -325,7 +322,7 @@ impl Metrics {
             input_tokens: 0,
             output_tokens: 0,
             cached_tokens: 0,
-            sample_age_secs: 0,
+            has_session_stats: false,
         }
     }
 
@@ -362,7 +359,6 @@ impl Metrics {
         self.cached_tokens = self
             .cached_tokens
             .saturating_add(if tick % 7 == 0 { 12 } else { 0 });
-        self.sample_age_secs = 0;
     }
 
     pub fn reset(&mut self) {
@@ -374,7 +370,7 @@ impl Metrics {
 }
 
 fn push_capped(queue: &mut VecDeque<f32>, value: f32) {
-    if queue.len() >= 120 {
+    if queue.len() >= 60 {
         queue.pop_front();
     }
     queue.push_back(value);
@@ -412,13 +408,10 @@ pub struct EngineFamily {
 #[serde(default)]
 pub struct Settings {
     pub locale: Locale,
-    pub setup_done: bool,
     pub window_width: f32,
     pub window_height: f32,
     pub model_dir: String,
     pub engine_dir: String,
-    /// 模型运行配置（`strata-*.json`）所在目录；留空时使用程序目录下的 `cli\install`。
-    pub install_dir: String,
     pub proxy: String,
     pub update_source: String,
     pub tray: bool,
@@ -426,6 +419,7 @@ pub struct Settings {
     pub close_to_tray: bool,
     pub auto_update: bool,
     pub auto_delete_old: bool,
+    pub default_profile_id: Option<u64>,
 }
 
 impl Default for Settings {
@@ -436,27 +430,12 @@ impl Default for Settings {
 
 impl Settings {
     pub fn defaults() -> Self {
-        let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users".to_owned());
-        let local =
-            std::env::var("LOCALAPPDATA").unwrap_or_else(|_| format!("{home}\\AppData\\Local"));
-        // 新安装默认把模型、引擎和状态放在程序目录下的 `cli`；已有目录可以在设置里单独指定。
-        let cli = default_portable_root();
-        let model_dir = cli
-            .as_ref()
-            .map(|root| root.join("models").display().to_string())
-            .unwrap_or_else(|| format!("{home}\\Models\\Strata"));
-        let engine_dir = cli
-            .as_ref()
-            .map(|root| root.join("components").display().to_string())
-            .unwrap_or_else(|| format!("{local}\\Strata\\components"));
         Self {
             locale: Locale::Zh,
-            setup_done: false,
             window_width: 1280.0,
             window_height: 800.0,
-            model_dir,
-            engine_dir,
-            install_dir: String::new(),
+            model_dir: String::new(),
+            engine_dir: String::new(),
             proxy: String::new(),
             update_source: "https://github.com/Niko1221/Strata/releases".to_owned(),
             tray: true,
@@ -464,47 +443,47 @@ impl Settings {
             close_to_tray: true,
             auto_update: true,
             auto_delete_old: true,
+            default_profile_id: None,
         }
     }
 
-    /// 数据根目录固定为程序目录下的 `cli`；配置、profiles、运行时和日志都放在这里。
-    pub fn portable_root(&self) -> Option<PathBuf> {
-        default_portable_root()
+    pub fn models_dir(&self) -> PathBuf {
+        asset_dir(&self.model_dir, "models")
     }
 
     pub fn components_dir(&self) -> PathBuf {
-        let explicit = self.engine_dir.trim();
-        if !explicit.is_empty() {
-            return PathBuf::from(explicit);
-        }
-        match self.portable_root() {
-            Some(root) => root.join("components"),
-            None => PathBuf::from(&self.engine_dir),
-        }
-    }
-
-    pub fn install_root(&self) -> PathBuf {
-        // 模型运行配置只认项目自己的 `cli\install`；ext 目录里的旧配置不再读取。
-        if let Some(root) = self.portable_root() {
-            return root.join("install");
-        }
-        PathBuf::from(&self.install_dir)
+        asset_dir(&self.engine_dir, "components")
     }
 }
 
-/// 程序所在目录：发布版是 exe 旁边，开发版是项目根目录（避免写进 target）。
-pub fn app_install_root() -> Option<PathBuf> {
-    if cfg!(debug_assertions) {
-        return Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+fn asset_dir(configured: &str, default: &str) -> PathBuf {
+    let path = configured.trim();
+    if path.is_empty() {
+        default_portable_root().join(default)
+    } else {
+        app_install_root().join(path)
     }
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+}
+
+/// 发布版以 exe 目录为根；标准 Cargo Debug 构建沿用工作区的 `cli`。
+fn app_install_root() -> PathBuf {
+    let exe = std::env::current_exe().expect("cannot locate Strata Base UI executable");
+    let exe_dir = exe.parent().expect("executable has no parent directory");
+    #[cfg(debug_assertions)]
+    if let Some(project) = exe_dir
+        .ancestors()
+        .find(|dir| dir.ends_with("target/debug"))
+        .and_then(|debug_dir| debug_dir.ancestors().nth(2))
+        .filter(|project| project.join("Cargo.toml").is_file())
+    {
+        return project.to_path_buf();
+    }
+    exe_dir.to_path_buf()
 }
 
 /// 默认便携目录：`<程序目录>\cli`（开发时即 `<项目根>\cli`）。
-pub fn default_portable_root() -> Option<PathBuf> {
-    app_install_root().map(|root| root.join("cli"))
+pub fn default_portable_root() -> PathBuf {
+    app_install_root().join("cli")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -522,21 +501,6 @@ pub struct LogLine {
     pub time: String,
     pub level: LogLevel,
     pub text: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct Setup {
-    pub model_dir: String,
-    pub engine_dir: String,
-}
-
-impl Setup {
-    pub fn from_settings(settings: &Settings) -> Self {
-        Self {
-            model_dir: settings.model_dir.clone(),
-            engine_dir: settings.components_dir().to_string_lossy().to_string(),
-        }
-    }
 }
 
 pub fn fmt_duration(secs: u64) -> String {
@@ -726,7 +690,6 @@ pub struct DiscoveredModel {
     pub api_key: String,
     pub drafting: Drafting,
     pub model_id: String,
-    pub model_root: Option<String>,
     pub engine_component: String,
 }
 

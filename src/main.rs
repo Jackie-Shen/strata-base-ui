@@ -24,10 +24,9 @@ fn main() -> iced::Result {
     if !platform::ensure_single_instance() {
         return Ok(());
     }
+    platform::set_app_user_model_id();
 
     let settings = storage::load_settings().unwrap_or_default();
-    let tray_mode = std::env::args().any(|arg| arg == "--tray");
-    let start_hidden = tray_mode && settings.tray;
 
     iced::application(App::new, App::update, App::view)
         .title("Strata · 本地推理控制台")
@@ -40,7 +39,8 @@ fn main() -> iced::Result {
                 settings.window_height.max(620.0),
             ),
             min_size: Some(Size::new(980.0, 620.0)),
-            visible: !start_hidden,
+            // Show the window after its native taskbar icon is set.
+            visible: false,
             icon: icons::window_icon(64),
             ..window::Settings::default()
         })

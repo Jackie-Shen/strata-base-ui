@@ -1,6 +1,6 @@
 //! 只读遥测采集：GET /metrics（带实例 API Key），标准化为 UI 快照。
 
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
 use serde_json::Value;
 
@@ -26,6 +26,7 @@ pub struct Telemetry {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cached_tokens: u64,
+    pub has_session_stats: bool,
     pub sampled_at: f64,
     pub activity: String,
     pub error: Option<String>,
@@ -36,10 +37,16 @@ pub async fn fetch(api_url: &str, api_key: &str) -> Result<Telemetry, String> {
     let base = base.strip_suffix("/v1").unwrap_or(base);
     let url = format!("{base}/metrics");
 
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(4))
-        .build()
-        .map_err(|error| error.to_string())?;
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    let client = CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(4))
+                .build()
+                .map_err(|error| error.to_string())
+        })
+        .as_ref()
+        .map_err(Clone::clone)?;
 
     let mut request = client.get(&url);
     if !api_key.trim().is_empty() {
@@ -131,6 +138,9 @@ fn parse(value: &Value) -> Telemetry {
         .pointer("/totals/reused")
         .and_then(Value::as_u64)
         .unwrap_or(0);
+    out.has_session_stats = ["requests", "prompt_tokens", "output_tokens", "reused"]
+        .iter()
+        .all(|key| value["totals"][key].as_u64().is_some());
 
     out.ram_used_gb = gib(value.pointer("/hardware/ram_used").and_then(Value::as_f64));
     out.ram_total_gb = gib(value.pointer("/hardware/ram_total").and_then(Value::as_f64));
@@ -229,6 +239,16 @@ mod tests {
         assert_eq!(t.ram_total_gb, 16.0);
         assert_eq!(t.pcie_lanes, 16);
         assert_eq!(t.pcie_mbps, 4.0);
+        assert!(t.has_session_stats);
+    }
+
+    #[test]
+    fn missing_counters_are_not_a_zero_session() {
+        let sample = serde_json::json!({
+            "engine": {"model": "m"},
+            "totals": {"requests": 0, "prompt_tokens": 0, "output_tokens": 0}
+        });
+        assert!(!parse(&sample).has_session_stats);
     }
 
     #[test]

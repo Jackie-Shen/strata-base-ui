@@ -148,20 +148,6 @@ html,body{height:100%;margin:0}body{display:grid;place-items:center;background:r
 .logline code{color:#a9e8c1;background:none;padding:0}
 .logline .dim{color:#8c9aa3}
 .checkline{display:inline-flex;align-items:center;gap:6px;margin:0;white-space:nowrap;color:var(--ink)}
-/* 首启向导：下载 CLI、选择模型、选择引擎位置 */
-.setup-panel{padding:0;overflow:hidden}
-.setup-step{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:14px;align-items:start;padding:17px 20px;border-bottom:1px solid var(--edge)}
-.setup-step:last-of-type{border-bottom:0}
-.setup-num{width:28px;height:28px;border:1px solid #365044;border-radius:50%;display:grid;place-items:center;font:600 12px var(--mono);color:#9fe0b9;background:#1d2a24}
-.setup-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.setup-title h2{font-size:17px}
-.setup-main p{margin-top:4px;font-size:12.5px;line-height:1.55;max-width:660px}
-.setup-step--single{grid-template-columns:30px minmax(0,1fr)}
-.setup-path{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
-.setup-path input{flex:1 1 320px;min-width:0;font:12px var(--mono)}
-.setup-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:13px 20px;background:#151b20;border-top:1px solid var(--edge)}
-.setup-foot p{max-width:600px;font-size:11.5px;line-height:1.5}
-@media(max-width:860px){body.zoom .setup-step{grid-template-columns:28px minmax(0,1fr)}}
 /* Layered dark surfaces; no change to the authored desktop grid. */
 :root{--bg:#11171c;--side:#161e24;--card:#1b242c;--edge:#35434e;--mut:#acbac5;--ink:#eff5f7;--mint:#83e4ba;--focus:#90caff;--input:#141d24;--button:#293541;--raised:#22303a;--soft-text:#a4b3bf;--teal:#70dfb2;--blue:#91c7f1;--warn:#f4ca82;accent-color:#82ddb7}
 body{background:radial-gradient(ellipse at 40% 0%,#354752 0%,#222f39 51%,#151d25 100%)}
@@ -180,7 +166,7 @@ select,input:not([type=checkbox]),textarea{background:var(--input);border-color:
 .endpoint{background:#141f22;border-color:#466359;border-radius:8px}.endpoint code{color:#d5efe4}.endpoint .iconbtn{border-radius:5px}.endpoint .iconbtn:hover{background:#263c3a}
 .runtime-panel #charttag{padding:3px 8px;border:1px solid #405360;background:#202e38;border-radius:6px;color:#bdcdd7}.readouts{gap:12px}.readout{border-color:#344650;background:#141e26;border-radius:10px}.readout h3{font-size:14px}.readout h3 small,.readout .legend small,.memline strong small,.memval small{color:#a8b9c5}.readout .legend{gap:12px}.readout .legend b{font-size:17px}.readout .legend .sw{width:12px;vertical-align:middle}.readout .legend .sw.prefill{background:repeating-linear-gradient(90deg,var(--blue) 0 4px,transparent 4px 6px)}
 .throughput .chart{height:228px;margin-top:13px;overflow:visible}.chart-footer{display:flex;justify-content:space-between;gap:4px;font:10.5px/1.5 var(--mono);color:#a5b5c1}.chart-footer span:nth-child(2){letter-spacing:.04em}.memline strong{color:#e0eaf0}.memval{font-size:21px}.memory .bar{height:6px;background:#2d3a45;border-radius:10px;overflow:hidden}.memory .bar i,#vramBar{border-radius:10px}.memory .bar i{background:linear-gradient(90deg,#5489b0,#a3d4fb)}#vramBar{background:linear-gradient(90deg,#469d82,#9beac2)}.memory .memrow+.memrow,.session-stats,.session-stats>div{border-color:#33444f}.session-stats dt{font-size:10.5px;color:#a7b6c2}.session-stats dd{font-variant-numeric:tabular-nums}.session-stats dd small{color:#b3c4cd}
-#models .profile-item{background:#16212a;border-color:#354551}#models .profile-item:hover{background:#22313a}#models .profile-item.on{background:#203630;border-color:#52796b}.pi-meta,.form-sec h3{color:#a7b9c5}.engine-family.missing,.log-console .panelhead,.setup-foot{background:#19242d}.console{background:#101820}.logline .t{color:#a0acb7}.setup-num{border-color:#4b6d61;background:#233a33;color:#b2efd2}
+#models .profile-item{background:#16212a;border-color:#354551}#models .profile-item:hover{background:#22313a}#models .profile-item.on{background:#203630;border-color:#52796b}.pi-meta,.form-sec h3{color:#a7b9c5}.engine-family.missing,.log-console .panelhead{background:#19242d}.console{background:#101820}.logline .t{color:#a0acb7}
 dialog{background:#202c36;color:var(--ink);border:1px solid #536677;border-radius:15px;box-shadow:0 18px 60px #080d15b3}dialog::backdrop{background:#070c13b0}dialog pre{background:#121c24;border-color:#3f5362}dialog .conn{border-color:#3d4c59}#connectNotice{margin-right:auto;align-self:center;color:#b9d0df;font-size:11px}.toast:not(:empty){background:#243541;border:1px solid #537080;color:#eff9fc}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 
@@ -275,7 +261,7 @@ dialog{background:#202c36;color:var(--ink);border:1px solid #536677;border-radiu
             <div class="prof-title"><h2 id="profName">default</h2><span class="badge pi-run" id="profState">运行中</span><span class="badge warned" id="dirtyBadge" hidden>待保存</span></div>
             <p class="micro muted" id="profSummary">Qwen3-8B · Q4_K_M · 32K · 127.0.0.1:8080</p>
           </div>
-          <div class="actions editor-actions"><button class="btn danger" type="button" id="removeProfile">移除配置</button><button class="btn" type="button" id="saveDraft">保存</button><span class="action-sep" aria-hidden="true"></span><button class="btn primary" type="button" id="runToggle">启动服务</button></div>
+          <div class="actions editor-actions"><button class="btn danger" type="button" id="removeProfile">删除</button><button class="btn" type="button" id="setDefaultProfile">默认</button><button class="btn" type="button" id="saveDraft">保存</button><span class="action-sep" aria-hidden="true"></span><button class="btn primary" type="button" id="runToggle">启动服务</button></div>
         </div>
         <form class="config-form" id="configForm" autocomplete="off">
           <div class="form-sec">
@@ -338,7 +324,7 @@ dialog{background:#202c36;color:var(--ink);border:1px solid #536677;border-radiu
       <p class="muted">下载的引擎放在这里。切换目录只影响后续下载，不会移动已有引擎。</p>
     </div>
     <div class="engine-dir-input">
-      <input value="%LOCALAPPDATA%\Strata\components" aria-label="引擎目录">
+      <input value="软件目录\cli\components" aria-label="引擎目录">
       <button class="btn">选择目录</button>
       <button class="btn">恢复默认</button>
     </div>
@@ -413,9 +399,9 @@ dialog{background:#202c36;color:var(--ink);border:1px solid #536677;border-radiu
 </section>
 <section class="page" id="settings">
   <header class="pagehead"><div><div class="eyebrow">PREFERENCES</div><h1>设置</h1><p class="muted">配置存储、桌面行为、更新源与运行时维护；更改会立即保存。</p></div><div class="actions"><button class="btn">恢复默认</button></div></header>
-  <div class="grid2"><article class="panel"><div class="eyebrow">DIRECTORIES</div><h2>目录与存储</h2><div class="stack"><label class="field">模型目录 <input value="%LOCALAPPDATA%\Strata\data"></label><div class="actions"><button class="btn">选择目录</button><button class="btn">检查可写空间</button></div><label class="field">引擎目录 <input value="%LOCALAPPDATA%\Strata\components" aria-label="引擎目录"></label><div class="actions"><button class="btn">选择目录</button><button class="btn">恢复默认</button></div></div><p class="muted">切换引擎目录只影响后续下载，不会移动已有引擎；需要隔离时换一个独立目录即可。</p></article>
+  <div class="grid2"><article class="panel"><div class="eyebrow">DIRECTORIES</div><h2>目录与存储</h2><div class="stack"><label class="field">模型目录 <input value="软件目录\cli\models"></label><div class="actions"><button class="btn">选择目录</button><button class="btn">恢复默认</button></div><label class="field">引擎目录 <input value="软件目录\cli\components" aria-label="引擎目录"></label><div class="actions"><button class="btn">选择目录</button><button class="btn">恢复默认</button></div></div><p class="muted">切换目录只影响后续下载，不会移动已有文件。</p></article>
   <article class="panel"><div class="eyebrow">WINDOWS INTEGRATION</div><h2>桌面与启动</h2><div class="row"><label><input type="checkbox" checked> 启用系统托盘</label><span class="badge">默认开启</span></div><div class="row"><label><input type="checkbox"> 随 Windows 登录启动</label><small class="muted">未注册</small></div><p class="muted">登录后仅启动管理器，不自动恢复推理服务。</p><div class="stack"><label class="field">关闭窗口时 <select><option>最小化到托盘</option><option>退出应用并停止服务</option></select></label><label class="field">界面语言 <select><option>简体中文</option><option>English</option></select></label></div></article></div>
-  <article class="panel"><div class="panelhead"><div><div class="eyebrow">MAINTENANCE</div><h2>更新与维护</h2></div><span class="badge">独立版本通道</span></div><div class="row"><div><strong id="cliVersion">CLI 运行时 · v0.2.29</strong><p class="muted">私有运行时，含 CPython；不修改系统 PATH。</p></div><div class="actions"><button class="btn">检查更新</button><button class="btn" data-history="cli">选择历史版本</button></div></div><div class="row"><div><strong id="configVersion">Strata 配置文件 · v0.2.29</strong><p class="muted">随 Strata 发行版提供（2026-12-08）；模型清单、默认参数与调优表从 Releases 发布包拉取，不覆盖本地自定义。</p></div><div class="actions"><button class="btn">检查更新</button><button class="btn" data-history="config">选择历史版本</button></div></div><div class="row"><div><strong>桌面管理器 · v0.4.0</strong><p class="muted">应用自身更新，不影响上游引擎与模型版本。</p></div><button class="btn">检查应用更新</button></div><div class="row"><div><strong>首次启动向导</strong><p class="muted">重新检查环境和安装计划。</p></div><button class="btn" data-go="setup">打开向导</button></div><div class="row"><div><strong>自动更新与清理</strong><p class="muted">自动安装最新稳定版；保留当前与上一可回滚版本，仅清理其他未占用旧版本。</p></div><div class="actions"><label class="checkline"><input type="checkbox" id="autoUpdate" checked> 自动更新</label><label class="checkline"><input type="checkbox" id="autoClean" checked> 自动删除旧版本</label></div></div></article>
+  <article class="panel"><div class="panelhead"><div><div class="eyebrow">MAINTENANCE</div><h2>更新与维护</h2></div><span class="badge">独立版本通道</span></div><div class="row"><div><strong id="cliVersion">CLI 运行时 · v0.2.29</strong><p class="muted">私有运行时，含 CPython；不修改系统 PATH。</p></div><div class="actions"><button class="btn">检查更新</button><button class="btn" data-history="cli">选择历史版本</button></div></div><div class="row"><div><strong id="configVersion">Strata 配置文件 · v0.2.29</strong><p class="muted">随 Strata 发行版提供（2026-12-08）；模型清单、默认参数与调优表从 Releases 发布包拉取，不覆盖本地自定义。</p></div><div class="actions"><button class="btn">检查更新</button><button class="btn" data-history="config">选择历史版本</button></div></div><div class="row"><div><strong>桌面管理器 · v0.4.0</strong><p class="muted">应用自身更新，不影响上游引擎与模型版本。</p></div><button class="btn">检查应用更新</button></div><div class="row"><div><strong>自动更新与清理</strong><p class="muted">自动安装最新稳定版；保留当前与上一可回滚版本，仅清理其他未占用旧版本。</p></div><div class="actions"><label class="checkline"><input type="checkbox" id="autoUpdate" checked> 自动更新</label><label class="checkline"><input type="checkbox" id="autoClean" checked> 自动删除旧版本</label></div></div></article>
   <article class="panel"><div class="eyebrow">ADVANCED</div><h2>高级配置</h2><div class="grid2"><label class="field">更新源 · GitHub Releases <input value="https://github.com/Niko1221/Strata/releases" placeholder="https://github.com/owner/repo/releases"></label><label class="field">HTTP 代理 <input placeholder="留空以使用系统代理"></label></div><p class="micro">CLI、引擎组件与 Strata 配置文件都从这个 Releases 页面获取，只读取标记为 Latest 的最新稳定版，并自动选择匹配本机的文件。</p></article>
 </section>
 <section class="page" id="logs">
@@ -449,49 +435,6 @@ dialog{background:#202c36;color:var(--ink);border:1px solid #536677;border-radiu
       <div class="logline"><span class="t">10:42:20</span><span class="lv info">$</span><span>strata status --profile default</span></div>
       <div class="logline"><span class="t"></span><span></span><span class="dim">state=ready  port=8080  model=qwen3-8b  uptime=01:24:16</span></div>
     </div>
-  </article>
-</section>
-<section class="page" id="setup">
-  <header class="pagehead">
-    <div>
-      <div class="eyebrow">GUIDED SETUP</div>
-      <h1>首次启动向导</h1>
-      <p class="muted">只需选择模型和引擎的存放位置；内容会在首次启动时自动下载到这些目录。</p>
-    </div>
-    <span class="badge">2 项准备</span>
-  </header>
-
-  <article class="panel setup-panel">
-    <div class="setup-step setup-step--single">
-      <div class="setup-num">1</div>
-      <div class="setup-main">
-        <div class="setup-title"><h2>模型位置</h2><span class="badge ready">默认目录</span></div>
-        <p class="muted">下载的模型放在这里；切换目录只影响后续下载，不会移动已有模型。</p>
-        <div class="setup-path">
-          <input value="%LOCALAPPDATA%\Strata\data" aria-label="模型目录">
-          <button class="btn">选择目录</button>
-          <button class="btn">恢复默认</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="setup-step setup-step--single">
-      <div class="setup-num">2</div>
-      <div class="setup-main">
-        <div class="setup-title"><h2>引擎位置</h2><span class="badge ready">默认目录</span></div>
-        <p class="muted">下载的引擎放在这里；切换目录只影响后续下载，不会移动已有文件。</p>
-        <div class="setup-path">
-          <input value="%LOCALAPPDATA%\Strata\components" aria-label="引擎目录">
-          <button class="btn">选择目录</button>
-          <button class="btn">恢复默认</button>
-        </div>
-      </div>
-    </div>
-
-    <footer class="setup-foot">
-      <p class="micro">保存后前往模型库选择模型；下载与后续更新都会使用上面的位置。</p>
-      <div class="actions"><button class="btn" data-go="overview">跳过向导</button><button class="btn primary" data-go="models">保存并继续</button></div>
-    </footer>
   </article>
 </section>
 </div></main></div><footer class="statusbar"><div><i class="dot"></i> 本地工作站 <span>｜</span> <b id="crumb">概览</b></div><div>界面原型 · 模拟数据 <span>｜</span> Windows x64</div></footer></div></div><div id="park" hidden><p id="parkmsg"></p><button class="primary" data-win="open">重新打开窗口</button></div><dialog id="connect"><div class="dialog-head"><div><div class="kicker">CONNECTION</div><h2>客户端接入</h2></div><span class="badge" id="scope">仅本机</span></div><p class="muted">在兼容 OpenAI 的客户端填入以下三项。Key 默认掩码，可临时显示。</p><div id="creds"></div><p class="micro">Windows CMD · 测试模型列表</p><pre id="connectionExample"></pre><form method="dialog"><span id="connectNotice" role="status"></span><button type="button" id="copyExample">复制示例</button><button autofocus>关闭</button></form></dialog><dialog id="confirmArg"><div class="dialog-head"><div><div class="kicker">REMOVE PARAMETER</div><h2>删除启动参数</h2></div></div><p class="muted" id="confirmArgText">确定删除该参数？</p><form><button type="button" id="confirmArgNo">取消</button><button type="button" class="danger" id="confirmArgYes">删除</button></form></dialog><dialog id="confirmLan"><div class="dialog-head"><div><div class="kicker">LAN ACCESS</div><h2>开放局域网访问？</h2></div></div><p class="muted" id="lanText">启动后将允许同网设备访问该实例。</p><form><button type="button" id="confirmLanNo">取消</button><button type="button" class="primary" id="confirmLanYes">确认启动</button></form></dialog><dialog id="history"><div class="dialog-head"><div><div class="kicker" id="historyKicker">VERSION HISTORY</div><h2 id="historyTitle">选择历史版本</h2></div><span class="badge" id="historyCurrent">当前 v0.2.29</span></div><p class="muted" id="historyDesc">从 Releases 读取已发布的稳定版本；切换后保留可回滚记录。</p><p class="micro" id="historyKeep">默认保留当前与上一可回滚版本；清理不影响这两个版本。关闭自动清理可保留更多版本。</p><div id="historyList"></div><div id="historyProgress" hidden style="margin-top:12px"><div class="flex"><span class="micro" id="historyProgLabel">正在下载</span><span class="mono micro" id="historyProgPct">0%</span></div><div class="bar" style="margin:7px 0 10px"><i id="historyProgBar" style="width:0%"></i></div><div class="actions"><button type="button" class="btn" id="historyCancel">取消下载</button></div></div><form method="dialog"><button type="button" class="btn" id="historyClean">删除本地旧版本</button><button>关闭</button></form></dialog><div id="notice" role="status" class="toast"></div>
@@ -549,27 +492,29 @@ dialog{background:#202c36;color:var(--ink);border:1px solid #536677;border-radiu
 }
 </script>
 <script>function fitWindow(){const pad=innerWidth>=1320&&innerHeight>=840?40:0;const f=Math.min(1,(innerWidth-pad)/1280,(innerHeight-pad)/800);let stage=document.querySelector('#stage');stage.style.width=(1280*f)+'px';stage.style.height=(800*f)+'px';document.querySelector('.appwindow').style.transform='scale('+f+')'}addEventListener('resize',fitWindow);fitWindow();
-const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];const pages={overview:['概览','M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],models:['模型库','m3 8 9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5'],engines:['引擎','M6 6h12v12H6z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4 M10 10h4v4h-4z'],settings:['设置','m12 2 8 5v10l-8 5-8-5V7z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'],logs:['日志与诊断','M5 3h14v18H5z M8 8h8M8 12h8M8 16h5'],setup:['首启向导','m3 18 6-12 4 8 3-5 5 9z']};const icon=d=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;$('#nav').innerHTML=Object.entries(pages).map(([id,[name,d]],i)=>(i===0?'<div class="group">工作空间</div>':i===3?'<div class="group">系统管理</div>':'')+`<button data-go="${id}">${icon(d)}${name}</button>`).join('');function go(id){if(!pages[id])id='overview';$$('.page').forEach(e=>e.classList.toggle('on',e.id===id));$$('nav button').forEach(e=>{e.classList.toggle('active',e.dataset.go===id);if(e.dataset.go===id)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current')});$('#crumb').textContent=pages[id][0];document.querySelector('main').scrollTop=0}function route(){go(location.hash.slice(1))}window.addEventListener('hashchange',route);route();let t;function toast(text){$('#notice').textContent=text;clearTimeout(t);t=setTimeout(()=>$('#notice').textContent='',3000)}document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.go){location.hash=b.dataset.go;return}if(b.dataset.history){openHistory(b.dataset.history);return}if(b.id==='heroAction'||b.closest('dialog'))return;toast('界面预览：'+(b.getAttribute('aria-label')||b.textContent.trim())+'（未执行）')});
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];const pages={overview:['概览','M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],models:['模型库','m3 8 9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5'],engines:['引擎','M6 6h12v12H6z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4 M10 10h4v4h-4z'],settings:['设置','m12 2 8 5v10l-8 5-8-5V7z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'],logs:['日志与诊断','M5 3h14v18H5z M8 8h8M8 12h8M8 16h5']};const icon=d=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;$('#nav').innerHTML=Object.entries(pages).map(([id,[name,d]],i)=>(i===0?'<div class="group">工作空间</div>':i===3?'<div class="group">系统管理</div>':'')+`<button data-go="${id}">${icon(d)}${name}</button>`).join('');function go(id){if(!pages[id])id='overview';$$('.page').forEach(e=>e.classList.toggle('on',e.id===id));$$('nav button').forEach(e=>{e.classList.toggle('active',e.dataset.go===id);if(e.dataset.go===id)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current')});$('#crumb').textContent=pages[id][0];document.querySelector('main').scrollTop=0}function route(){go(location.hash.slice(1))}window.addEventListener('hashchange',route);route();let t;function toast(text){$('#notice').textContent=text;clearTimeout(t);t=setTimeout(()=>$('#notice').textContent='',3000)}document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.go){location.hash=b.dataset.go;return}if(b.dataset.history){openHistory(b.dataset.history);return}if(b.id==='heroAction'||b.closest('dialog'))return;toast('界面预览：'+(b.getAttribute('aria-label')||b.textContent.trim())+'（未执行）')});
 const ns='http://www.w3.org/2000/svg';
 function path(parent,d,stroke,fill='none',opacity=1){let p=document.createElementNS(ns,'path');Object.entries({d,stroke,fill,opacity,'stroke-width':1.45,'vector-effect':'non-scaling-stroke'}).forEach(([k,v])=>p.setAttribute(k,v));parent.appendChild(p)}
 const engineDisplay='v0.1.74 · CUDA 12';
 const states={
   ready:['服务已就绪','停止服务','模型已就绪'],
   empty:['还没有可用模型','前往模型库','请先登记模型或新建配置。'],
-  stopped:['服务已停止','启动服务','启动上次使用的配置后即可获取接入信息。'],
+  stopped:['服务已停止','启动服务','请先在模型库设置默认配置或启动一个配置。'],
   loading:['正在加载模型','取消启动','模型尚未就绪，暂不能接入。'],
   external:['发现外部服务实例','外部实例 · 只读','此实例不属于本应用，不会接管或停止它。'],
   unknown:['暂时无法确认状态','重新检查','状态查询超时，暂不提供启停或接入。']
 };
-let runtimeMode='ready', activeRun=null, pendingRun=null, lastProfile='default', demoStart;
+let runtimeMode='stopped', activeRun=null, pendingRun=null, lastProfile=null, defaultProfile=null, demoStart;
+const quickStartKey=()=>lastProfile??defaultProfile;
 function paint(){
   const k=runtimeMode,r=states[k],run=activeRun||pendingRun,ok=k==='ready'&&!!activeRun;
   const strip=$('#overview .service-strip');strip.dataset.state=k;
   $('#scenario').value=k;
   $('#headline').textContent=r[0];
-  $('#explain').textContent=ok?`${profileName(run.config)} · ${scopeShort(run.view.scope)}`:r[2];
+  const target=k==='stopped'?profiles[quickStartKey()]:null;
+  $('#explain').textContent=ok?`${profileName(run.config)} · ${scopeShort(run.view.scope)}`:target?`启动配置：${profileName(target)}`:r[2];
   $('#lamp').className='dot '+(ok?'':k==='unknown'||k==='external'?'warn':k==='loading'?'loading':'soft');
-  const b=$('#heroAction');b.classList.toggle('primary',k==='stopped'||k==='empty');b.classList.toggle('danger',k==='ready');b.disabled=k==='external';b.textContent=r[1];
+  const b=$('#heroAction');b.classList.toggle('primary',k==='stopped'||k==='empty');b.classList.toggle('danger',k==='ready');b.disabled=k==='external';b.textContent=k==='stopped'&&!target?'前往模型库':r[1];
   const url=ok?`http://127.0.0.1:${run.config.port}/v1`:'—';
   $('#endpointUrl').textContent=url;$('#copyUrl').disabled=!ok;$('#connectBtn').disabled=!ok;
   if(!ok&&$('#connect').open)$('#connect').close();
@@ -670,13 +615,19 @@ function paintFacts(k,run){
 }
 $('#scenario').onchange=()=>{
   clearTimeout(demoStart);runtimeMode=$('#scenario').value;
-  activeRun=runtimeMode==='ready'?captureRun('default',true):null;
-  pendingRun=runtimeMode==='loading'?captureRun('default'):null;
+  const key=quickStartKey()??currentProfile;
+  activeRun=runtimeMode==='ready'?captureRun(key,key==='default'):null;
+  pendingRun=runtimeMode==='loading'?captureRun(key):null;
+  if(activeRun)lastProfile=key;
   refreshRuntimeViews();
 };
 $('#heroAction').onclick=()=>{
   if(runtimeMode==='ready')pauseProfile(activeRun.key);
-  else if(runtimeMode==='stopped')requestStart(profiles[lastProfile]?lastProfile:Object.keys(profiles)[0]);
+  else if(runtimeMode==='stopped'){
+    const key=quickStartKey();
+    if(key)requestStart(key);
+    else location.hash='models';
+  }
   else if(runtimeMode==='loading'){clearTimeout(demoStart);pendingRun=null;runtimeMode='stopped';refreshRuntimeViews();}
   else if(runtimeMode==='empty')location.hash='models';
   else if(runtimeMode==='unknown')toast('模拟：暂未收到状态响应');
@@ -756,7 +707,8 @@ function renderProfileList(){
   const list=$id('profileList');
   if(list)list.innerHTML=Object.entries(profiles).map(([key,p])=>{
     const v=formFromConfig(p),m=modelCatalog[v.modelKey]||{name:p.model_name||v.modelKey},isRunning=key===runningKey();
-    const badges=[m.missing?'<span class="badge warned">待定位</span>':isRunning?'<span class="badge pi-run">运行中</span>':'<span class="badge ready">就绪</span>'].join('');
+    const stateBadge=m.missing?'<span class="badge warned">待定位</span>':isRunning?'<span class="badge pi-run">运行中</span>':'<span class="badge ready">就绪</span>';
+    const badges=stateBadge+(key===defaultProfile?'<span class="badge ready">默认</span>':'');
     return `<button type="button" class="profile-item ${key===currentProfile?'on':''}" data-profile="${key}" aria-pressed="${key===currentProfile}"><span class="pi-top"><strong>${profileName(p)}</strong>${badges}</span><span class="pi-model">${m.name} · ${String(v.quant).split(' · ')[0]}</span><span class="pi-meta">${v.ctx} · 并发 ${v.conc} · ${p.host||'127.0.0.1'}:${p.port}</span></button>`;
   }).join('');
 }
@@ -794,6 +746,9 @@ function renderChanges(){
 }
 function renderRunToggle(){
   const btn=$id('runToggle');if(!btn)return;
+  const defaultButton=$id('setDefaultProfile');
+  defaultButton.disabled=currentProfile===defaultProfile;
+  defaultButton.title=defaultButton.disabled?'已设为默认启动配置':'设为软件打开后的默认启动配置';
   const saved=formFromConfig(profiles[currentProfile]),m=modelCatalog[saved.modelKey],running=currentProfile===runningKey(),missing=!!m?.missing;
   const blocked=['external','unknown','loading'].includes(runtimeMode);
   btn.disabled=blocked||(!running&&missing);
@@ -805,7 +760,7 @@ function renderRunToggle(){
   if(rm){
     const only=Object.keys(profiles).length<=1;
     rm.disabled=running||only||pendingRun?.key===currentProfile;
-    rm.title=running?'运行中的配置不能移除，请先暂停实例':(only?'至少保留一个配置':'移除配置（不删除模型文件）');
+    rm.title=running?'请先暂停服务，再删除运行中的配置':(only?'至少保留一个配置':'删除配置（保留模型文件）');
   }
 }
 function renderRuntime(){
@@ -844,9 +799,8 @@ function saveProfileFromForm(){
 function startProfile(key){
   const next=captureRun(key);
   clearTimeout(demoStart);
-  lastProfile=key;
   activeRun=null;pendingRun=next;runtimeMode='loading';refreshRuntimeViews();
-  demoStart=setTimeout(()=>{activeRun=next;pendingRun=null;runtimeMode='ready';refreshRuntimeViews();},850);
+  demoStart=setTimeout(()=>{lastProfile=key;activeRun=next;pendingRun=null;runtimeMode='ready';refreshRuntimeViews();},850);
 }
 function pauseProfile(key){
   if(!activeRun||activeRun.key!==key)return;
@@ -866,6 +820,12 @@ $('#newProfile').addEventListener('click',e=>{
   toast('演示：已创建配置「'+profileName(profiles[key])+'」');
 });
 $('#cfgModel').addEventListener('change',()=>{renderModelWarning();renderChanges()});
+$('#setDefaultProfile').addEventListener('click',e=>{
+  e.stopPropagation();
+  defaultProfile=currentProfile;
+  refreshRuntimeViews();
+  toast('已设为软件打开后的默认启动配置');
+});
 ['cfgQuant','cfgCtx','cfgConc','cfgAliases','cfgDraft','cfgPort','cfgScope','cfgToken'].forEach(id=>{
   const el=$id(id);if(!el)return;
   el.addEventListener('input',()=>renderChanges());
@@ -939,15 +899,17 @@ $('#restartService').addEventListener('click',e=>{
 $('#unloadModel').addEventListener('click',e=>{e.stopPropagation();if(activeRun)pauseProfile(activeRun.key);});
 $('#removeProfile').addEventListener('click',e=>{
   e.stopPropagation();
-  if(currentProfile===runningKey()){toast('演示：运行中的配置不能移除，请先暂停实例');return}
+  if(currentProfile===runningKey()){toast('演示：请先暂停服务，再删除运行中的配置');return}
   if(Object.keys(profiles).length<=1){toast('演示：至少保留一个配置');return}
   const name=profileName(profiles[currentProfile]);
+  if(currentProfile===defaultProfile)defaultProfile=null;
+  if(currentProfile===lastProfile)lastProfile=null;
   delete profiles[currentProfile];
-  toast('演示：已移除配置「'+name+'」（模型文件保留）');
+  toast('演示：已删除配置「'+name+'」（模型文件保留）');
   loadProfile(Object.keys(profiles)[0]);
-  renderRuntime();
+  refreshRuntimeViews();
 });
-activeRun=captureRun('default',true);loadProfile('default');refreshRuntimeViews();
+loadProfile('default');refreshRuntimeViews();
 
 
 document.addEventListener('click',e=>{const b=e.target.closest('[data-win]');if(!b)return;e.stopImmediatePropagation();const mode=b.dataset.win;if(mode==='max'){let yes=document.body.classList.toggle('zoom');b.textContent=yes?'❐':'□';b.title=yes?'还原窗口':'最大化';b.setAttribute('aria-label',b.title);fitWindow()}else{let show=mode==='open';document.querySelector('#stage').hidden=!show;document.querySelector('#park').hidden=show;if(!show){document.querySelector('#parkmsg').textContent=mode==='min'?'窗口已最小化（模拟）':'窗口已收起到托盘（模拟）';document.querySelector('[data-win=open]').focus()}else document.querySelector('[data-win=min]').focus()}},true);
