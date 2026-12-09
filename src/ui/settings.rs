@@ -80,40 +80,12 @@ fn directories(app: &App) -> Element<'_, Message> {
 fn desktop(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
 
-    let tray = toggle_row(
-        lang.enable_tray(),
-        lang.default_on(),
-        app.settings.tray,
-        Message::ToggleTray,
-    );
-
     let autostart = toggle_row(
         lang.autostart(),
         lang.autostart_hint(),
         app.settings.autostart,
         Message::ToggleAutostart,
     );
-
-    let close = column![
-        text(lang.close_behavior())
-            .size(12.5)
-            .font(crate::fonts::semibold())
-            .color(theme::TEXT),
-        row![
-            choice(
-                lang.close_to_tray(),
-                app.settings.close_to_tray,
-                Message::SetCloseToTray(true),
-            ),
-            choice(
-                lang.close_exit(),
-                !app.settings.close_to_tray,
-                Message::SetCloseToTray(false),
-            ),
-        ]
-        .spacing(7),
-    ]
-    .spacing(6);
 
     let language = column![
         text(lang.language())
@@ -140,13 +112,9 @@ fn desktop(app: &App) -> Element<'_, Message> {
         column![
             panel_head(lang.desktop_startup()),
             divider(),
-            tray,
-            divider(),
             autostart,
             divider(),
-            row![close.width(Length::Fill), language.width(Length::Fill)]
-                .spacing(24)
-                .align_y(Alignment::Start),
+            language,
         ]
         .spacing(11),
     )

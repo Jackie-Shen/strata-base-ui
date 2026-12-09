@@ -42,6 +42,8 @@ fn main() -> iced::Result {
             // Show the window after its native taskbar icon is set.
             visible: false,
             icon: icons::window_icon(64),
+            // 关闭按钮由 App 处理：先弹窗询问最小化到托盘还是退出。
+            exit_on_close_request: false,
             ..window::Settings::default()
         })
         .antialiasing(true)

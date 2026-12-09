@@ -429,9 +429,7 @@ pub struct Settings {
     /// 模型文件下载来源：auto / huggingface / modelscope。空或 None 表示沿用 CLI 自己的设置。
     #[serde(default)]
     pub download_source: Option<String>,
-    pub tray: bool,
     pub autostart: bool,
-    pub close_to_tray: bool,
     pub auto_update: bool,
     pub auto_delete_old: bool,
     pub default_profile_id: Option<u64>,
@@ -454,9 +452,7 @@ impl Settings {
             proxy: String::new(),
             update_source: "https://github.com/Niko1221/Strata/releases".to_owned(),
             download_source: None,
-            tray: true,
             autostart: false,
-            close_to_tray: true,
             auto_update: true,
             auto_delete_old: true,
             default_profile_id: None,

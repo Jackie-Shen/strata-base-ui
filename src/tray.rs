@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -17,30 +17,16 @@ pub enum Action {
     Quit,
 }
 
-enum Control {
-    Stop,
-}
-
 static EVENTS: OnceLock<Mutex<Vec<Action>>> = OnceLock::new();
-static CONTROL: OnceLock<Mutex<Option<Sender<Control>>>> = OnceLock::new();
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 fn events() -> &'static Mutex<Vec<Action>> {
     EVENTS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-fn control() -> &'static Mutex<Option<Sender<Control>>> {
-    CONTROL.get_or_init(|| Mutex::new(None))
-}
-
 pub fn start() -> bool {
     if RUNNING.swap(true, Ordering::SeqCst) {
         return true;
-    }
-
-    let (control_tx, control_rx) = channel::<Control>();
-    if let Ok(mut slot) = control().lock() {
-        *slot = Some(control_tx);
     }
 
     let (ready_tx, ready_rx) = channel::<bool>();
@@ -91,12 +77,6 @@ pub fn start() -> bool {
             loop {
                 pump_messages();
 
-                match control_rx.try_recv() {
-                    Ok(Control::Stop) => break,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
-                    _ => {}
-                }
-
                 while let Ok(event) = MenuEvent::receiver().try_recv() {
                     let id = event.id.as_ref();
                     let action = match id {
@@ -123,14 +103,6 @@ pub fn start() -> bool {
     ready_rx
         .recv_timeout(Duration::from_secs(3))
         .unwrap_or(false)
-}
-
-pub fn stop() {
-    if let Ok(mut slot) = control().lock() {
-        if let Some(sender) = slot.take() {
-            let _ = sender.send(Control::Stop);
-        }
-    }
 }
 
 pub fn drain() -> Vec<Action> {

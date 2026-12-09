@@ -27,6 +27,7 @@ pub enum Dialog {
     History,
     UpdatePlan,
     Download,
+    CloseConfirm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,10 +129,7 @@ pub enum Message {
     Proxy(String),
     UpdateSource(String),
     SetDownloadSource(String),
-    ToggleTray(bool),
-    TrayStarted(bool),
     ToggleAutostart(bool),
-    SetCloseToTray(bool),
     SetAutoUpdate(bool),
     SetAutoDeleteOld(bool),
     RestoreDefaults,
@@ -145,6 +143,7 @@ pub enum Message {
     WindowClose(window::Id),
     WindowResized(iced::Size),
     WindowFocused,
+    MinimizeToTray,
     RequestQuit,
     QuitAfterStop,
     TrayAction(tray::Action),
@@ -343,6 +342,8 @@ pub struct App {
     last_download_poll: Option<Instant>,
     pub last_telemetry_sample: Option<Instant>,
     pub window_visible: bool,
+    /// 主窗口句柄；关闭确认里最小化到托盘时用它隐藏窗口。
+    window_id: Option<window::Id>,
     pub telemetry_failures: u32,
     pub external_probe_in_flight: bool,
     pub last_external_probe: Instant,
@@ -442,14 +443,10 @@ impl App {
             _ => None,
         };
 
-        let tray_active = if settings.tray { tray::start() } else { false };
-        if settings.tray && !tray_active {
-            // 托盘没有真正创建时不要保留“关闭到托盘”，否则窗口会无处唤回。
-            settings.tray = false;
-        }
+        let tray_active = tray::start();
         let selected = 0;
 
-        let window_visible = !(settings.tray && std::env::args().any(|arg| arg == "--tray"));
+        let window_visible = !(tray_active && std::env::args().any(|arg| arg == "--tray"));
         let mut app = Self {
             page,
             locale,
@@ -501,6 +498,7 @@ impl App {
             last_download_poll: None,
             last_telemetry_sample: None,
             window_visible,
+            window_id: None,
             telemetry_failures: 0,
             external_probe_in_flight: false,
             last_external_probe: Instant::now(),
@@ -3152,49 +3150,6 @@ impl App {
                 self.settings_dirty = true;
                 Task::none()
             }
-            Message::ToggleTray(value) => {
-                // 先记录用户意图，让开关立即反映在界面上；实际结果由 TrayStarted 校正。
-                self.settings.tray = value;
-                self.settings_dirty = true;
-                if value {
-                    if self.tray_active {
-                        return Task::none();
-                    }
-                    // 托盘初始化会等待独立线程回报，最多 3 秒；放到后台避免卡住界面。
-                    Task::perform(
-                        async {
-                            tokio::task::spawn_blocking(tray::start)
-                                .await
-                                .unwrap_or(false)
-                        },
-                        Message::TrayStarted,
-                    )
-                } else {
-                    tray::stop();
-                    self.tray_active = false;
-                    self.log(LogLevel::Info, "tray disabled");
-                    Task::none()
-                }
-            }
-            Message::TrayStarted(active) => {
-                // 启动期间用户可能又关掉了托盘；以 settings.tray 表达的最新意图为准。
-                if !self.settings.tray {
-                    if active {
-                        tray::stop();
-                    }
-                    self.tray_active = false;
-                    return Task::none();
-                }
-                self.tray_active = active;
-                if active {
-                    self.log(LogLevel::Info, "tray enabled");
-                } else {
-                    self.settings.tray = false;
-                    self.toast("托盘启动失败");
-                }
-                self.settings_dirty = true;
-                Task::none()
-            }
             Message::ToggleAutostart(value) => {
                 match platform::set_autostart(value) {
                     Ok(()) => {
@@ -3222,11 +3177,6 @@ impl App {
                 }
                 Task::none()
             }
-            Message::SetCloseToTray(value) => {
-                self.settings.close_to_tray = value;
-                self.settings_dirty = true;
-                Task::none()
-            }
             Message::SetAutoUpdate(value) => {
                 self.settings.auto_update = value;
                 self.settings_dirty = true;
@@ -3245,15 +3195,6 @@ impl App {
                 (self.settings.window_width, self.settings.window_height) = size;
                 self.settings.locale = locale;
                 self.settings.autostart = actual_autostart;
-                if self.settings.tray && !self.tray_active {
-                    self.tray_active = tray::start();
-                    if !self.tray_active {
-                        self.settings.tray = false;
-                    }
-                } else if !self.settings.tray && self.tray_active {
-                    tray::stop();
-                    self.tray_active = false;
-                }
                 self.settings_dirty = true;
                 self.persist();
                 storage::save_download_source(self.settings.download_source_choice());
@@ -3304,6 +3245,7 @@ impl App {
                 iced::clipboard::write(text)
             }
             Message::WindowOpened(id) => {
+                self.window_id = Some(id);
                 let set_icon = window::run(id, platform::set_taskbar_icon).discard();
                 if self.window_visible {
                     set_icon.chain(window::set_mode(id, window::Mode::Windowed))
@@ -3328,7 +3270,9 @@ impl App {
                 }
             }
             Message::WindowClose(id) => {
-                // 有下载在进行时，关闭窗口先停止下载；否则隐藏到托盘后下载会在后台悄悄继续。
+                // 记下主窗口句柄；点击关闭即视为要结束本次工作，先停掉后台下载，
+                // 再由弹窗决定是缩到托盘还是退出。
+                self.window_id = Some(id);
                 if self
                     .download
                     .as_ref()
@@ -3336,15 +3280,26 @@ impl App {
                 {
                     let _ = self.cancel_download();
                 }
-                if self.settings.close_to_tray && self.tray_active {
-                    self.persist();
-                    self.window_visible = false;
-                    self.log(LogLevel::Info, "window hidden to tray");
-                    return window::set_mode(id, window::Mode::Hidden);
+                if self.tray_active {
+                    self.dialog = Some(Dialog::CloseConfirm);
+                    Task::none()
+                } else {
+                    // 托盘不可用时没有“最小化到托盘”的去处，直接按退出处理。
+                    self.update(Message::RequestQuit)
                 }
-                self.update(Message::RequestQuit)
+            }
+            Message::MinimizeToTray => {
+                self.dialog = None;
+                self.persist();
+                self.window_visible = false;
+                self.log(LogLevel::Info, "window hidden to tray");
+                match self.window_id {
+                    Some(id) => window::set_mode(id, window::Mode::Hidden),
+                    None => Task::none(),
+                }
             }
             Message::RequestQuit => {
+                self.dialog = None;
                 self.persist();
                 // 退出应用时一并结束下载进程树，避免界面关闭后安装器继续在后台下载。
                 if let Some(control) = &self.download_control {
@@ -3384,8 +3339,12 @@ impl App {
             }
             Message::TrayAction(action) => match action {
                 tray::Action::Show => {
+                    self.window_visible = true;
                     platform::show_main_window();
-                    Task::none()
+                    match self.window_id {
+                        Some(id) => window::set_mode(id, window::Mode::Windowed),
+                        None => Task::none(),
+                    }
                 }
                 tray::Action::ToggleService => {
                     // 局域网启动会要求确认 Token；窗口隐藏时先把界面带回前台。

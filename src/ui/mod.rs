@@ -339,6 +339,7 @@ fn dialog_layer(app: &App) -> Element<'_, Message> {
         Dialog::History => history_dialog(app),
         Dialog::UpdatePlan => update_plan_dialog(app),
         Dialog::Download => download_dialog(app),
+        Dialog::CloseConfirm => close_confirm_dialog(app),
     };
 
     opaque(
@@ -595,6 +596,25 @@ fn confirm_remove_arg_dialog(app: &App) -> Element<'_, Message> {
     .spacing(14);
 
     dialog_card(lang.remove_arg_title(), None, body.into())
+}
+
+fn close_confirm_dialog(app: &App) -> Element<'_, Message> {
+    let lang = app.lang();
+    let body = column![
+        text(lang.close_confirm_body())
+            .size(12.5)
+            .color(theme::MUTED),
+        row![
+            Space::new().width(Length::Fill),
+            secondary(lang.action_cancel(), Message::CloseDialog),
+            secondary(lang.close_to_tray(), Message::MinimizeToTray),
+            components::danger(lang.close_exit(), Message::RequestQuit),
+        ]
+        .spacing(8),
+    ]
+    .spacing(14);
+
+    dialog_card(lang.close_confirm_title(), None, body.into())
 }
 
 fn confirm_remove_profile_dialog(app: &App) -> Element<'_, Message> {
