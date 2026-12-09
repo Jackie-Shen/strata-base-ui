@@ -1,0 +1,1061 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>层序 · 本地推理控制台｜界面预览</title><style>
+:root{color-scheme:dark;--bg:#101315;--side:#15191c;--card:#191d20;--edge:#303639;--mut:#a5b0b3;--mint:#92e6b7;--ink:#eef3ef;--mono:'Cascadia Code',Consolas,'Liberation Mono',monospace}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 'Segoe UI','Microsoft YaHei','Noto Sans CJK SC',sans-serif}button,select,input,textarea{font:inherit;color:inherit}button,select{cursor:pointer}button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #bbeeca;outline-offset:2px}.shell{min-height:100vh;display:grid;grid-template-columns:216px minmax(0,1fr)}aside{position:sticky;top:0;height:100vh;background:var(--side);border-right:1px solid var(--edge);padding:27px 14px 16px;display:flex;flex-direction:column}.brand{display:flex;gap:12px;align-items:center;padding:0 8px 29px}.brand b{font-size:23px;line-height:1.25;letter-spacing:3px}.brand small{display:block;font:9px var(--mono);letter-spacing:1.65px;color:var(--mut);margin-top:5px}.brandmark{width:36px;height:40px}.group,.eyebrow,.kicker{font:10px/1.5 var(--mono);font-weight:600;letter-spacing:1.6px;color:#9ca9a6}.group{margin:17px 12px 9px}nav button,.navbtn{display:flex;align-items:center;gap:12px;width:100%;background:none;border:1px solid transparent;color:#b1bbbe;border-radius:7px;text-align:left;padding:10px 12px;margin-bottom:4px}nav button:hover,.navbtn:hover{background:#22292a}nav button.active,.navbtn.active{background:#20312a;color:#b1f5c9;border-color:#364c40}.icon{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;flex:none}.asidefoot{margin-top:auto;border-top:1px solid var(--edge);padding:16px 9px 0}.micro,.muted,small{color:var(--mut)}.micro{font-size:12px}.mono,code{font-family:var(--mono);overflow-wrap:anywhere}.top{height:56px;border-bottom:1px solid var(--edge);display:flex;align-items:center;justify-content:space-between;padding:0 clamp(18px,3.4vw,58px);font-size:12px;color:var(--mut)}.top b{color:#d9dfdc;font-weight:500}.top span+span{margin-left:12px}.demo{border:1px solid #474137;border-radius:20px;padding:3px 10px;color:#d9c8a4;background:#27251f}.wrap{max-width:1510px;margin:auto;padding:27px clamp(18px,3.4vw,58px) 38px}.page{display:none}.page.on{display:block}.pagehead,.panelhead,.row,.actions,.flex{display:flex;align-items:center;justify-content:space-between;gap:12px}.pagehead{margin-bottom:19px;flex-wrap:wrap}h1,h2,h3,p{margin:0}h1{font-size:30px;line-height:1.4;letter-spacing:.2px}h2{font-size:17px}h3{font-size:15px}.pagehead p,.panel p{margin-top:5px}.eyebrow{color:#9eb5a7}.statepicker{display:flex;align-items:center;gap:9px;font-size:12px;color:var(--mut)}select,input:not([type=checkbox]):not([type=radio]),textarea{border:1px solid #3c4547;border-radius:6px;background:#191e20;padding:7px 9px;max-width:100%}.hero{position:relative;isolation:isolate;overflow:hidden;border:1px solid #3b5548;border-radius:12px;padding:24px 26px;background:linear-gradient(110deg,#1e3028,#1c2822 58%,#21342a);margin-bottom:16px}.heroart{position:absolute;right:0;bottom:0;height:100%;width:52%;z-index:-1;pointer-events:none}.hero .kicker{color:#b6d2bc}.hero h2{font-size:clamp(26px,2.7vw,42px);margin:9px 0 4px;letter-spacing:-1px;line-height:1.35}.hero p{color:#b5c7ba;max-width:65%}.hero .actions{margin-top:17px;justify-content:start}.btn,button:not(nav button):not(.navbtn):not(.iconbtn){border:1px solid #3b4445;background:#22282a;border-radius:6px;padding:6px 12px;color:#e5ece7;font-size:13px;line-height:1.6}.btn:hover,button:hover:not(:disabled){filter:brightness(1.14)}button.primary,.btn.primary{border-color:var(--mint)!important;background:var(--mint)!important;color:#14261b!important;font-weight:650}.danger{color:#ffad9e!important}button:disabled{opacity:.45;cursor:default}.panel{min-width:0;background:var(--card);border:1px solid var(--edge);border-radius:10px;padding:18px 20px}.panelhead{margin-bottom:14px}.kicker{font-size:10px}.badge{border:1px solid #3c5146;border-radius:20px;padding:2px 8px;color:#addaaf;background:#202e26;font-size:11px;white-space:nowrap}.grid2,.overviewgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.overviewgrid{grid-template-columns:1.05fr 1fr}.row{padding:10px 0;border-bottom:1px solid var(--edge);flex-wrap:wrap}.row:last-child{border:0}.actions{justify-content:flex-start;flex-wrap:wrap}.stack{display:grid;gap:14px}.page>.panel,.page>.grid2,.page>.stack{margin-bottom:16px}.metric{font-size:24px;font-weight:650}.field{display:grid;gap:6px;margin:8px 0}.note{border-left:2px solid #789c87;padding:7px 12px;background:#202925;color:#c0cec5;font-size:13px}.bar{height:5px;border-radius:9px;background:#333c3b;overflow:hidden}.bar>i{display:block;height:100%;background:var(--mint)}.conn{display:grid;grid-template-columns:72px 1fr auto;align-items:center;gap:8px;border-top:1px solid var(--edge);padding:8px 0;font-size:13px}.conn code{font-size:13px}.iconbtn{border:0;background:none;color:#b1bebb;padding:4px;display:inline-flex}.statline{display:flex;align-items:center;justify-content:space-between}.number{font:600 33px var(--mono);letter-spacing:-2px}.number small{font:12px var(--mono);letter-spacing:0}.chart{width:100%;height:68px;display:block}.footline{display:flex;justify-content:space-between;gap:8px;border-top:1px solid var(--edge);padding-top:9px;font-size:12px;color:var(--mut)}.lower{margin-top:16px}.event{display:grid;grid-template-columns:63px 10px 1fr auto;gap:10px;align-items:center;font-size:13px;border-top:1px solid var(--edge);padding:8px 0}.dot{display:inline-block;width:7px;height:7px;background:var(--mint);border-radius:50%}.soft{background:#7f979d}.warn{background:#e6b869}.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#e6eee8;color:#18241d;border-radius:8px;padding:10px 18px;z-index:5;box-shadow:0 6px 28px #0008}.toast:empty{display:none}dialog{background:var(--card);border:1px solid #4b5b50;border-radius:12px;color:var(--ink);max-width:min(580px,92vw)}dialog::backdrop{background:#060908b8}pre{white-space:pre-wrap;word-break:break-word;background:#111614;border:1px solid #334037;padding:14px;border-radius:7px;color:#bde8c7}label,input,select{min-width:0}.panel summary{cursor:pointer}.panel table{border-collapse:collapse;width:100%}.panel td,.panel th{padding:7px;border-bottom:1px solid var(--edge);text-align:left}.page footer{color:var(--mut);font-size:12px}.page code{font-family:var(--mono)}.heroart{mask-image:linear-gradient(to right,transparent,#000 19%);color-scheme:light}.asidefoot .mono{font-size:10px}.note+.actions,.panel p+button{margin-top:12px}.grid2>.panel>.stack{gap:4px}.panel>h2+.row,.panel>h2+strong{margin-top:12px}input[type=checkbox]{accent-color:var(--mint)}:root{--bg:#101418;--side:#151a1f;--card:#181e24;--edge:#384550;--mut:#b2bec9;--mint:#48d5a3;--ink:#f3f6f8}.panel{border-radius:14px}
+html,body{height:100%;margin:0}body{display:grid;place-items:center;background:radial-gradient(ellipse at 20% 20%,#3a474c,#222b30 60%,#151c21);overflow:hidden}#stage{position:relative;width:1280px;height:800px}.appwindow{position:absolute;inset:0;width:1280px;height:800px;transform-origin:top left;display:grid;grid-template-rows:36px minmax(0,1fr) 25px;background:var(--bg);border:1px solid #526066;border-radius:9px;overflow:hidden;box-shadow:0 18px 55px #0006}.caption,.statusbar{display:flex;align-items:center;justify-content:space-between}.caption{background:#20262b;border-bottom:1px solid #343c43;font-size:12px;padding-left:14px}.caption>div,.statusbar div{display:flex;align-items:center;gap:9px}.caption span{color:var(--mut)}.caption-controls{height:100%;gap:0!important}.caption-controls i{font:15px 'Segoe UI',sans-serif;width:46px;text-align:center;color:#c1c9cf}.statusbar{padding:0 12px;border-top:1px solid #343c43;background:#171d22;color:var(--mut);font-size:11px}.statusbar b{font-weight:400}.statusbar span{color:#515e68}.shell{min-height:0;height:100%;grid-template-columns:185px minmax(0,1fr)}aside{height:auto;position:static;min-height:0;padding:20px 12px 14px}.brand{padding-bottom:12px}main{overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;min-height:0}.wrap{padding:18px 24px 22px}.hero{padding:16px 21px;border-radius:9px}.hero h2{font-size:32px}.hero .actions{margin-top:12px}.pagehead{margin-bottom:14px}h1{font-size:27px}.panel{padding:14px 17px;border-radius:8px}.panelhead{margin-bottom:10px}.event{padding:6px 0}.lower{margin-top:12px}.asidefoot{font-size:12px}.group{margin-top:12px}.grid2,.overviewgrid{gap:12px}.chart{height:57px}.heroart{width:45%}
+.caption-controls button{height:100%;width:46px;align-items:center;justify-content:center;border-radius:0}.caption-controls button:hover{background:#36424a}.caption-controls [data-win=close]:hover{background:#b82c32;color:white}#park{text-align:center}#park p{margin-bottom:14px}body.zoom #stage,body.zoom .appwindow{width:100vw!important;height:100dvh!important;transform:none!important;border-radius:0}body.zoom .shell{grid-template-columns:clamp(136px,15vw,200px) minmax(0,1fr)}
+#overview .service-strip{display:grid;gap:13px;border-color:#3b5148;background:linear-gradient(180deg,#1c2824,#1b2623);padding-bottom:12px}.service-main{display:flex;align-items:center;justify-content:space-between;gap:12px}.service-state{display:flex;align-items:center;gap:13px}.service-state .dot{width:9px;height:9px;flex:none}.service-state p{margin-top:0}#heroAction{min-width:94px}.service-facts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:0;padding-top:11px;border-top:1px solid #31443c}.service-facts>div{min-width:0;padding:0 12px;border-left:1px solid #2c3c35}.service-facts>div:first-child{padding-left:0;border-left:0}.service-facts dt{font:9.5px/1.5 var(--mono);letter-spacing:1.3px;color:#8ba497}.service-facts dd{margin:3px 0 0;font-size:13px;font-weight:600;color:#e2f5e9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.readouts{display:grid;grid-template-columns:1.6fr 1fr;gap:10px}.readout{background:#141a20;border:1px solid #303c46;border-radius:7px;padding:12px 13px;min-width:0}.readout h3{font-size:13px}.readout h3 small{font-size:11px;font-weight:400;margin-left:4px}.readout .number{display:block;font-size:28px;line-height:1.55;white-space:nowrap;letter-spacing:-1px}.readout .number small{font-size:11px}.readout .chart{height:44px}.memory .bar{margin:6px 0 4px}.memory .bar i{background:#8bbde6}#vramBar{background:#83dfb2}
+/* 合并后的运行指标卡：吞吐双线 + 内存双条 */
+.readout{display:flex;flex-direction:column}
+.readout-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.readout .legend{display:flex;align-items:center;gap:14px;font-size:12px;color:var(--mut)}
+.readout .legend .lg{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.readout .legend .sw{width:13px;height:2px;border-radius:2px;display:inline-block;flex:none}
+.readout .legend .sw.decode{background:#83dfb2}.readout .legend .sw.prefill{background:#8bbde6}
+.readout .legend b{font:600 15px/1 var(--mono);color:#eaf4ee;letter-spacing:-.5px}
+.readout .legend .lg:nth-child(1) b{color:#b6f4cf}
+.readout .legend .lg:nth-child(2) b{color:#a9cdec}
+.readout .legend small{font-size:10px;letter-spacing:0;color:#8f9da5}
+.throughput .chart{height:258px;margin-top:auto}
+.session-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));margin:13px 0 0;padding-top:12px;border-top:1px solid #2a343b}
+.session-stats>div{min-width:0;padding:0 14px;border-left:1px solid #262f36}
+.session-stats>div:first-child{padding-left:0;border-left:0}
+.session-stats dt{font:9.5px/1.5 var(--mono);letter-spacing:1.2px;color:#8b9aa3}
+.session-stats dd{margin:5px 0 0;font:600 21px/1.1 var(--mono);letter-spacing:-.6px;color:#e8f1f5;white-space:nowrap}
+.session-stats dd small{font-size:11px;font-weight:400;letter-spacing:0;color:#8f9da5;margin-left:4px}
+.session-stats>div:last-child dd{color:#a9efcb}
+.memrow{display:grid;gap:0}.memrow+.memrow{margin-top:11px;padding-top:11px;border-top:1px dashed #2a343b}
+.memline{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.memline strong{font-size:12.5px;font-weight:600;color:#d9e4e8}
+.memline strong small{font-size:10px;font-weight:400;color:#8f9da5;margin-left:4px}
+.memval{font:600 19px/1.2 var(--mono);letter-spacing:-.6px;color:#eef4f4;white-space:nowrap}
+.memval small{font-size:10.5px;letter-spacing:0;font-weight:400;color:#93a1a8}
+.memory{justify-content:flex-start}
+.memory .memrow{flex:1;display:flex;flex-direction:column;justify-content:center}
+.memory .memrow:first-of-type{margin-top:0}
+.memory .memrow+.memrow{margin-top:0;padding-top:0;border-top:1px solid #2a343b}
+.pcie-spark{width:100%;height:26px;display:block;margin:5px 0 3px}@media(max-width:1100px){body.zoom .readouts{grid-template-columns:1fr}body.zoom .service-facts{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:9px}body.zoom .service-facts>div:nth-child(4){padding-left:0;border-left:0}}@media(max-width:580px){body.zoom .readouts{grid-template-columns:1fr}body.zoom .conn{grid-template-columns:55px minmax(0,1fr) auto}body.zoom #overview .service-strip{flex-wrap:wrap}}
+.service-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.endpoint{display:inline-flex;align-items:center;gap:7px;min-width:0;border:1px solid #2f4038;background:#15201b;border-radius:6px;padding:3px 4px 3px 9px}
+.endpoint .ep-label{font:9.5px/1 var(--mono);letter-spacing:1.2px;color:#7f978b}
+.endpoint code{font:12px/1.6 var(--mono);color:#cfe9da;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
+.endpoint .iconbtn{padding:3px}
+.iconbtn:disabled{opacity:.35;cursor:default}
+.dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:4px}
+.dialog-head .badge{margin-top:3px}
+@media(max-width:1100px){body.zoom .session-stats{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:12px}body.zoom .session-stats>div:nth-child(4){padding-left:0;border-left:0}}
+/* 模型库：配置列表 → 配置编辑器 */
+#models .runtime-strip{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 15px;margin-bottom:12px;border-color:#3b5148;background:linear-gradient(180deg,#1c2824,#1b2623)}
+#models .runtime-strip .service-state{font-size:13px}
+#models .runtime-strip .service-state .dot{margin-right:1px}
+#models .runtime-strip .service-state b{color:#eaf6ef}
+#models .runtime-strip .service-state .micro{margin-left:7px}
+.profile-layout{display:grid;grid-template-columns:300px minmax(0,1fr);gap:12px;align-items:start;margin-bottom:16px}
+.panel.profile-list{padding:14px;display:flex;flex-direction:column;gap:10px}
+.profile-items{display:grid;gap:6px}
+#models .profile-item{display:grid;gap:3px;width:100%;text-align:left;background:#151b20;border:1px solid #2f3a42;border-radius:9px;padding:10px 11px;color:#c7d2d8;transition:background .16s,border-color .16s,box-shadow .16s}
+#models .profile-item:hover{background:#1b2329;border-color:#405059;filter:none}
+#models .profile-item.on{background:#1b2a24;border-color:#3f6a56;color:#eaf5ee;box-shadow:inset 3px 0 0 var(--mint)}
+.pi-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px;line-height:1.5}
+.pi-top strong{font-weight:650}
+.pi-top .badge{font-size:10px;padding:1px 6px}
+.pi-model{font-size:12px;color:#a9b8c0}
+.pi-meta{font-size:11px;color:#8c9aa3}
+.badge.pi-run{border-color:#3c6a55;background:#1d3329;color:#b6f4cf}
+.badge.ready{border-color:#3d5058;background:#1e272c;color:#aabcc4}
+.badge.warned{border-color:#65523a;background:#2a2318;color:#e7c98f}
+.profile-list .panelhead{align-items:center;gap:10px}
+.profile-list .panelhead .actions{gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.profile-list .panelhead .btn{font-size:11px;line-height:1.5;padding:2px 7px;border-radius:5px}
+.editor-actions .action-sep{width:1px;align-self:stretch;margin:2px 4px;background:var(--edge)}
+.profile-editor .panel{padding:15px 18px}
+.editor-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--edge);padding-bottom:13px;margin-bottom:15px}
+.prof-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:3px 0 2px}
+.prof-title h2{font-size:22px;line-height:1.3}
+.prof-title .badge{font-size:10px;padding:1px 7px}
+.editor-head .micro{font-size:11.5px;line-height:1.5}
+.editor-head .actions{gap:6px;align-items:center}
+.config-form{display:grid;gap:15px}
+.form-sec{display:grid;gap:10px;padding-top:13px;border-top:1px solid var(--edge)}
+.form-sec:first-child{padding-top:0;border-top:0}
+.form-sec h3{font-size:11px;font-weight:600;letter-spacing:.8px;color:#9fb4a8}
+.frow2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.frow2.svc{grid-template-columns:minmax(0,1.15fr) minmax(0,.55fr) minmax(0,1.3fr)}
+.config-form .field{margin:0;gap:5px;font-size:12.5px}
+.config-form select,.config-form input:not([type=checkbox]){width:100%}
+.config-form .field>span{font-size:12px;color:#c3ced4}
+.model-warn{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;line-height:1.5;color:#e7c98f;background:#2a2318;border:1px solid #65523a;border-radius:6px;padding:5px 8px}
+.model-warn[hidden]{display:none}
+.model-warn .btn{font-size:11.5px;padding:3px 8px;flex:none}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.sec-head .btn{font-size:11px;line-height:1.5;padding:2px 7px;border-radius:5px}
+.sec-head .arg-add{width:26px;height:26px;padding:0;display:inline-flex;align-items:center;justify-content:center;font-size:16px;line-height:1}
+.kv-list{display:grid;gap:6px}
+.kv-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:6px;align-items:center}
+.kv-row input{width:100%;min-width:0;padding:5px 8px;font-size:12px}
+.kv-del{border:1px solid #3b4445;background:#22282a;border-radius:6px;color:#ffad9e;width:31px;height:31px;padding:0;line-height:1;flex:none;font-size:16px}
+.kv-del:hover{filter:brightness(1.14)}
+.kv-empty{margin:0;font-size:11.5px;color:var(--mut)}
+#argHint{font-size:11.5px;line-height:1.5}
+#argHint code{font-size:11px;color:#c8d6cd}
+#confirmArg,#confirmLan{max-width:400px}
+#confirmArg form,#confirmLan form{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.formfoot{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;border-top:1px solid var(--edge);padding-top:13px}
+.foot-note{display:flex;align-items:center;gap:14px;flex-wrap:wrap;min-width:0}
+.formfoot .micro{max-width:390px;line-height:1.5}
+@media(max-width:1100px){body.zoom .profile-layout{grid-template-columns:250px minmax(0,1fr)}}
+@media(max-width:860px){body.zoom .profile-layout{grid-template-columns:1fr}body.zoom .frow2{grid-template-columns:1fr}}
+/* 引擎管理：按引擎族分组，版本、切换与回滚都发生在族内 */
+.engine-dir{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.engine-dir-main{flex:1 1 340px;min-width:0}
+.engine-dir-main p{margin-top:4px}
+.engine-dir-input{display:flex;align-items:center;gap:8px;flex:1 1 440px;flex-wrap:wrap}
+.engine-dir-input input{flex:1 1 300px;min-width:0;font:12px/1.6 var(--mono)}
+.engine-none{margin:0 0 16px;padding:8px 2px 0;border-top:1px solid var(--edge);font-size:12px;color:var(--mut)}
+.engine-none[hidden]{display:none!important}
+.engine-stack{display:grid;gap:12px;margin-bottom:16px}
+.engine-family .panelhead{align-items:flex-start;margin-bottom:10px}
+.engine-family .panelhead>div{min-width:0}
+.engine-family .panelhead p{font-size:12px;line-height:1.55;max-width:600px}
+.engine-family .panelhead .actions{gap:7px;justify-content:flex-end}
+.engine-family .panelhead .badge{font-size:10.5px}
+.engine-rows{border-top:1px solid var(--edge)}
+.engine-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--edge)}
+.engine-row:last-child{border-bottom:0;padding-bottom:0}
+.engine-id{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.engine-id strong{font:600 14px/1.4 var(--mono);letter-spacing:-.3px;color:#e8f1ec}
+.engine-id .badge{font-size:10px;padding:1px 7px}
+.engine-id .micro{font-size:11px}
+.engine-meta{margin-top:3px;font-size:11.5px;line-height:1.55;color:var(--mut)}
+.engine-meta code{font-size:11px;color:#c6d6cc}
+.engine-row .actions{gap:6px;justify-content:flex-end}
+.engine-row .btn{font-size:11.5px;line-height:1.5;padding:3px 9px;border-radius:5px}
+.engine-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--edge);margin-top:11px;padding-top:9px;font-size:11px;color:var(--mut)}
+.engine-family.missing .panelhead h2{color:#d8e2dd}
+.engine-family.missing{border-style:dashed;background:#171d22}
+.engine-row[hidden],.engine-stack[hidden]{display:none!important}
+@media(max-width:860px){body.zoom .engine-row{grid-template-columns:1fr}body.zoom .engine-row .actions{justify-content:flex-start}}
+/* 日志与诊断：CLI / 模型状态 + 控制台日志 */
+.log-console{padding:0;overflow:hidden}
+.log-console .panelhead{margin:0;padding:12px 16px;background:#151b20;border-bottom:1px solid var(--edge)}
+.log-console .panelhead .btn{font-size:11.5px;line-height:1.5;padding:3px 9px;border-radius:5px}
+.console{margin:0;padding:12px 16px 14px;background:#0c1013;font:12px/1.75 var(--mono);color:#c7d4cc;max-height:278px;overflow:auto}
+.logline{display:grid;grid-template-columns:58px 48px minmax(0,1fr);gap:10px;white-space:pre-wrap}
+.logline .t{color:#72818a}
+.logline .lv{font-weight:600}
+.logline .lv.info{color:#8bbde6}
+.logline .lv.warn{color:#e6b869}
+.logline .lv.ok{color:#83dfb2}
+.logline .lv.err{color:#ff9191}
+.logline code{color:#a9e8c1;background:none;padding:0}
+.logline .dim{color:#8c9aa3}
+.checkline{display:inline-flex;align-items:center;gap:6px;margin:0;white-space:nowrap;color:var(--ink)}
+/* 首启向导：下载 CLI、选择模型、选择引擎位置 */
+.setup-panel{padding:0;overflow:hidden}
+.setup-step{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:14px;align-items:start;padding:17px 20px;border-bottom:1px solid var(--edge)}
+.setup-step:last-of-type{border-bottom:0}
+.setup-num{width:28px;height:28px;border:1px solid #365044;border-radius:50%;display:grid;place-items:center;font:600 12px var(--mono);color:#9fe0b9;background:#1d2a24}
+.setup-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.setup-title h2{font-size:17px}
+.setup-main p{margin-top:4px;font-size:12.5px;line-height:1.55;max-width:660px}
+.setup-step--single{grid-template-columns:30px minmax(0,1fr)}
+.setup-path{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
+.setup-path input{flex:1 1 320px;min-width:0;font:12px var(--mono)}
+.setup-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:13px 20px;background:#151b20;border-top:1px solid var(--edge)}
+.setup-foot p{max-width:600px;font-size:11.5px;line-height:1.5}
+@media(max-width:860px){body.zoom .setup-step{grid-template-columns:28px minmax(0,1fr)}}
+/* Layered dark surfaces; no change to the authored desktop grid. */
+:root{--bg:#11171c;--side:#161e24;--card:#1b242c;--edge:#35434e;--mut:#acbac5;--ink:#eff5f7;--mint:#83e4ba;--focus:#90caff;--input:#141d24;--button:#293541;--raised:#22303a;--soft-text:#a4b3bf;--teal:#70dfb2;--blue:#91c7f1;--warn:#f4ca82;accent-color:#82ddb7}
+body{background:radial-gradient(ellipse at 40% 0%,#354752 0%,#222f39 51%,#151d25 100%)}
+.appwindow{border-color:#53616d;border-radius:11px;box-shadow:0 0 0 1px #0e141a,0 26px 75px #0b111acc}
+.caption{background:#232d36;border-color:#394652}.caption>div:first-child svg{width:16px;height:16px}.caption span,.statusbar{color:#adbac6}
+.caption-controls button{font-size:15px;color:#c0cbd3}.caption-controls button:hover{background:#344350}.statusbar{background:#192229;border-color:#34414b}.statusbar span{color:#778893}
+.shell>aside{background:linear-gradient(168deg,#1a242c 0%,#151d24 60%);border-color:#31404a}.brand{padding-top:1px}.brandmark{box-sizing:content-box;width:25px;height:27px;padding:7px;background:#263c38;border:1px solid #426054;border-radius:10px}.brand b{letter-spacing:1.8px;font-size:22px}.brand small{font-size:8.5px;letter-spacing:1px}.group,.eyebrow,.kicker{color:#9badba;letter-spacing:1.4px}nav button{position:relative;border-radius:8px;color:#b8c5cf;transition:background .16s,border-color .16s,color .16s}nav button:hover{background:#23313b}nav button.active{background:#233a36;color:#cbf7e2;border-color:#3c6257}nav button.active::before{content:'';position:absolute;left:0;width:3px;height:18px;border-radius:0 2px 2px 0;background:var(--mint)}.asidefoot{color:#bfcbd3}.asidefoot .micro{margin-top:3px;font-size:10px;letter-spacing:0;white-space:nowrap}
+main{background:linear-gradient(120deg,#141c22 0%,var(--bg) 47%);scrollbar-color:#4a5b68 transparent}
+h1{font-size:29px;letter-spacing:-.02em;line-height:1.38}h2{letter-spacing:-.014em}.pagehead .eyebrow{margin-bottom:2px}.pagehead p{line-height:1.55}
+.panel{background:var(--card);border-color:var(--edge);border-radius:12px;box-shadow:0 2px 5px #090e1333}.panel h2{color:#eef5f8}.panelhead .kicker{margin-bottom:1px}.row{border-color:var(--edge)}
+.btn,dialog form button,#park button{background:var(--button);border-color:#465664;border-radius:8px;transition:background .16s,border-color .16s,color .16s,opacity .16s}.btn:not(:disabled):hover,dialog form button:not(:disabled):hover{background:#354654;border-color:#607686;filter:none}.btn.primary,dialog form button.primary,#park button.primary{background:var(--mint);border-color:var(--mint);color:#102b24;font-weight:650}.btn.primary:not(:disabled):hover,dialog form button.primary:not(:disabled):hover{background:#a8f2d1;border-color:#a8f2d1}.btn.danger,dialog form button.danger{color:#ffc0b8;background:#382c32;border-color:#6b484d}.btn.danger:not(:disabled):hover,dialog form button.danger:not(:disabled):hover{background:#52383e;border-color:#9c5b63}.btn:disabled,button:disabled{cursor:not-allowed;opacity:.5;filter:none}.iconbtn:not(:disabled):hover{color:#f5fbff}.caption-controls .iconbtn:focus-visible{outline-offset:-3px}
+button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+select,input:not([type=checkbox]),textarea{background:var(--input);border-color:#4a5b69;border-radius:8px}.statepicker{background:#1a232b;color:#b6c3cc;border:1px solid #354450;border-radius:9px;padding:4px 5px 4px 10px;gap:8px}.statepicker select{padding:4px 7px;border-color:#405360;border-radius:6px}
+#overview .service-strip,#models .runtime-strip{background:linear-gradient(104deg,#213a34,#1b2c2a 58%,#1c2d2d);border-color:#46655b}.service-state h2{font-size:19px}.service-state p{color:#b8cfc8}.service-state .dot{margin-left:3px;box-shadow:0 0 0 4px #76e0b224}.service-state .dot.soft{box-shadow:0 0 0 4px #91a5b322}.service-state .dot.warn,.service-state .dot.loading{background:var(--warn);box-shadow:0 0 0 4px #f0ba6432}
+#overview .service-strip[data-state]:not([data-state=ready]){background:#202b34;border-color:#465563}.service-facts{border-color:#47635a}.service-facts>div{border-color:#3b524c}.service-facts dt,.ep-label,.endpoint .ep-label{color:#a7c1b6;font-size:10px}.service-facts dd{color:#eef7f4}.service-strip:not([data-state=ready]) .service-facts,.service-strip:not([data-state=ready]) .service-facts>div{border-color:#40505d}
+.endpoint{background:#141f22;border-color:#466359;border-radius:8px}.endpoint code{color:#d5efe4}.endpoint .iconbtn{border-radius:5px}.endpoint .iconbtn:hover{background:#263c3a}
+.runtime-panel #charttag{padding:3px 8px;border:1px solid #405360;background:#202e38;border-radius:6px;color:#bdcdd7}.readouts{gap:12px}.readout{border-color:#344650;background:#141e26;border-radius:10px}.readout h3{font-size:14px}.readout h3 small,.readout .legend small,.memline strong small,.memval small{color:#a8b9c5}.readout .legend{gap:12px}.readout .legend b{font-size:17px}.readout .legend .sw{width:12px;vertical-align:middle}.readout .legend .sw.prefill{background:repeating-linear-gradient(90deg,var(--blue) 0 4px,transparent 4px 6px)}
+.throughput .chart{height:228px;margin-top:13px;overflow:visible}.chart-footer{display:flex;justify-content:space-between;gap:4px;font:10.5px/1.5 var(--mono);color:#a5b5c1}.chart-footer span:nth-child(2){letter-spacing:.04em}.memline strong{color:#e0eaf0}.memval{font-size:21px}.memory .bar{height:6px;background:#2d3a45;border-radius:10px;overflow:hidden}.memory .bar i,#vramBar{border-radius:10px}.memory .bar i{background:linear-gradient(90deg,#5489b0,#a3d4fb)}#vramBar{background:linear-gradient(90deg,#469d82,#9beac2)}.memory .memrow+.memrow,.session-stats,.session-stats>div{border-color:#33444f}.session-stats dt{font-size:10.5px;color:#a7b6c2}.session-stats dd{font-variant-numeric:tabular-nums}.session-stats dd small{color:#b3c4cd}
+#models .profile-item{background:#16212a;border-color:#354551}#models .profile-item:hover{background:#22313a}#models .profile-item.on{background:#203630;border-color:#52796b}.pi-meta,.form-sec h3{color:#a7b9c5}.engine-family.missing,.log-console .panelhead,.setup-foot{background:#19242d}.console{background:#101820}.logline .t{color:#a0acb7}.setup-num{border-color:#4b6d61;background:#233a33;color:#b2efd2}
+dialog{background:#202c36;color:var(--ink);border:1px solid #536677;border-radius:15px;box-shadow:0 18px 60px #080d15b3}dialog::backdrop{background:#070c13b0}dialog pre{background:#121c24;border-color:#3f5362}dialog .conn{border-color:#3d4c59}#connectNotice{margin-right:auto;align-self:center;color:#b9d0df;font-size:11px}.toast:not(:empty){background:#243541;border:1px solid #537080;color:#eff9fc}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+</style><body><div id="stage"><div class="appwindow"><header class="caption"><div><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path fill="#92e6b7" d="m1 7 9-5 9 5-9 5z M1 10l9 5 9-5v2l-9 5-9-5z"/></svg><b>层序</b><span>本地推理控制台</span></div><div class="caption-controls"><button class="iconbtn" data-win="min" aria-label="最小化" title="最小化">─</button><button class="iconbtn" data-win="max" aria-label="最大化" title="最大化">□</button><button class="iconbtn" data-win="close" aria-label="关闭到托盘" title="关闭到托盘（预览）">×</button></div></header><div class="shell"><aside><div class="brand"><svg class="brandmark" viewBox="0 0 42 42" fill="none" aria-hidden="true"><path d="m3 16 17-10 18 10-18 10z" fill="#b4f3c9"/><path d="m3 22 17 10 18-10M3 29l17 10 18-10" stroke="#8bcaa3" stroke-width="3"/></svg><div><b>层序</b><small>LOCAL CONSOLE</small></div></div><nav id="nav" aria-label="主导航"></nav><div class="asidefoot"><span class="dot"></span> 本地工作站<div class="micro mono">Windows x64 · CLI v0.2.29</div></div></aside><main><div class="wrap"><section id="overview" class="page on"><header class="pagehead"><div><div class="eyebrow">WORKSPACE / OVERVIEW</div><h1>工作台概览</h1></div><label class="statepicker">演示状态<select id="scenario"><option value="ready">服务可接入</option><option value="empty">缺少模型</option><option value="stopped">服务已停止</option><option value="loading">模型加载中</option><option value="external">外部实例</option><option value="unknown">状态未知</option></select></label></header><article class="panel service-strip" aria-label="本地服务">
+  <div class="service-main">
+    <div class="service-state"><i class="dot" id="lamp"></i><div><h2 id="headline" aria-live="polite">服务已就绪</h2><p class="micro" id="explain">Qwen3-8B · 仅本机</p></div></div>
+    <div class="service-actions">
+      <span class="endpoint" title="Base URL">
+        <span class="ep-label">BASE URL</span>
+        <code id="endpointUrl">http://127.0.0.1:8080/v1</code>
+        <button class="iconbtn" id="copyUrl" aria-label="复制 Base URL" title="复制 Base URL（演示）"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8h12v13H8z M16 8V3H3v13h5"/></svg></button>
+      </span>
+      <button class="btn" id="connectBtn" type="button">接入信息</button>
+      <button class="btn" id="heroAction">停止服务</button>
+    </div>
+  </div>
+  <dl class="service-facts" id="serviceFacts">
+    <div><dt>模型</dt><dd id="factModel">Qwen3-8B</dd></div>
+    <div><dt>量化</dt><dd id="factQuant">Q4_K_M</dd></div>
+    <div><dt>上下文</dt><dd id="factCtx">32K</dd></div>
+    <div><dt>引擎版本</dt><dd id="factEngine">v0.2.29 · CUDA 12</dd></div>
+    <div><dt>运行时长</dt><dd id="factUptime">01:24:16</dd></div>
+  </dl>
+</article>
+<article class="panel runtime-panel"><header class="panelhead"><div><div class="kicker">TELEMETRY</div><h2>运行指标</h2></div><span class="micro" id="charttag">最近 60 秒 · 模拟数据</span></header>
+  <div class="readouts">
+    <div class="readout throughput">
+      <header class="readout-head">
+        <h3>吞吐 <small>Throughput</small></h3>
+        <div class="legend">
+          <span class="lg"><i class="sw decode"></i>生成 <b id="speed">42.8</b><small class="unit">tok/s</small></span>
+          <span class="lg"><i class="sw prefill"></i>预填充 <b id="prefill">1,284</b><small class="unit">tok/s</small></span>
+        </div>
+      </header>
+      <svg class="chart" id="trace" viewBox="0 0 450 160" preserveAspectRatio="none" role="slider" tabindex="0" aria-label="查看吞吐历史采样" aria-valuemin="0" aria-valuemax="75" aria-valuenow="75"></svg>
+       <footer class="chart-footer"><span>−60 s</span><span id="sampleHint">双线独立刻度，仅比较趋势</span><span>现在</span></footer>
+    </div>
+    <div class="readout memory">
+      <h3>内存与总线 <small>Memory &amp; Bus</small></h3>
+      <div class="memrow">
+        <div class="memline"><strong>系统内存 <small>RAM</small></strong><span class="memval" id="ram">18.2 <small>/ 32 GB</small></span></div>
+        <div class="bar" aria-hidden="true"><i id="ramBar"></i></div>
+        <span class="micro" id="ramPct">57% 已用 · 整机</span>
+      </div>
+      <div class="memrow">
+        <div class="memline"><strong>GPU 显存 <small>VRAM</small></strong><span class="memval" id="mem">8.4 <small>/ 24 GB</small></span></div>
+        <div class="bar" aria-hidden="true"><i id="vramBar"></i></div>
+        <span class="micro" id="vramPct">35% 已用 · RTX 4090</span>
+      </div>
+      <div class="memrow pcie">
+        <div class="memline"><strong>总线传输 <small>PCIe</small></strong><span class="memval" id="pcieRate">3.1 <small>MB/s</small></span></div>
+        <svg class="pcie-spark" id="pcieTrace" viewBox="0 0 300 28" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <span class="micro" id="pcieMeta">当前 Gen1 x16 · 最高 Gen4 x16</span>
+      </div>
+    </div>
+  </div>
+  <dl class="session-stats" aria-label="本次运行统计">
+    <div><dt>请求数</dt><dd><span id="reqCount">214</span></dd></div>
+    <div><dt>总 Token</dt><dd><span id="totalTokens">18,642</span></dd></div>
+    <div><dt>输入 Token</dt><dd><span id="promptTokens">14,201</span></dd></div>
+    <div><dt>输出 Token</dt><dd><span id="outputTokens">4,441</span></dd></div>
+    <div><dt>缓存命中</dt><dd><span id="cachedTokens">3,120</span><small id="cacheRate">22%</small></dd></div>
+  </dl>
+</article></section><section class="page" id="models">
+  <header class="pagehead">
+    <div>
+      <div class="eyebrow">MODEL LIBRARY / PROFILES</div>
+      <h1>模型库</h1>
+      <p class="muted">每个配置保存模型、量化与运行参数。按配置启动与接入；同一时间只运行一个实例。</p>
+    </div>
+  </header>
+  <article class="panel runtime-strip" aria-label="当前运行实例">
+    <div class="service-state"><i class="dot" id="runLamp"></i><span>当前运行</span><b id="runProfile">default</b><span id="runWord">正在服务</span><span class="micro" id="runMeta">Qwen3-8B · 127.0.0.1:8080 · 仅本机</span></div>
+    <div class="actions"><button class="btn" data-go="overview">接入信息 →</button><button class="btn" id="unloadModel" type="button">卸载模型</button><button class="btn" id="restartService" type="button">重启服务</button></div>
+  </article>
+  <div class="profile-layout">
+    <aside class="panel profile-list" aria-label="配置列表">
+      <div class="panelhead">
+        <h2>配置</h2>
+        <div class="actions">
+          <button class="btn" type="button" id="importGguf">导入本地 GGUF</button>
+          <button class="btn primary" type="button" id="newProfile">新建配置</button>
+        </div>
+      </div>
+      <div class="profile-items" id="profileList"></div>
+    </aside>
+    <div class="profile-editor stack">
+      <article class="panel">
+        <div class="editor-head">
+          <div>
+            <div class="eyebrow">PROFILE EDITOR</div>
+            <div class="prof-title"><h2 id="profName">default</h2><span class="badge pi-run" id="profState">运行中</span><span class="badge warned" id="dirtyBadge" hidden>待保存</span></div>
+            <p class="micro muted" id="profSummary">Qwen3-8B · Q4_K_M · 32K · 127.0.0.1:8080</p>
+          </div>
+          <div class="actions editor-actions"><button class="btn danger" type="button" id="removeProfile">移除配置</button><button class="btn" type="button" id="saveDraft">保存</button><span class="action-sep" aria-hidden="true"></span><button class="btn primary" type="button" id="runToggle">启动服务</button></div>
+        </div>
+        <form class="config-form" id="configForm" autocomplete="off">
+          <div class="form-sec">
+            <h3>模型与量化</h3>
+            <div class="frow2">
+              <label class="field">模型<select id="cfgModel"><option value="qwen3">Qwen3-8B</option><option value="gemma">Gemma 3 4B</option><option value="coder">Qwen2.5 Coder 7B</option></select></label>
+              <label class="field">量化版本<select id="cfgQuant"><option>Q4_K_M · 推荐</option><option>Q5_K_M · 更高质量</option><option>Q8_0 · 接近原始</option><option>F16 · 未量化</option></select></label>
+            </div>
+            <p class="model-warn" id="modelWarn" hidden>模型文件缺失，重新定位并校验后才能应用。<button class="btn" type="button">重新定位</button></p>
+          </div>
+          <div class="form-sec">
+            <h3>运行参数</h3>
+            <div class="frow2">
+              <label class="field">上下文长度<select id="cfgCtx"><option>8K</option><option>16K</option><option>32K</option><option>64K</option><option>128K</option></select></label>
+              <label class="field">并发请求<input id="cfgConc" type="number" required min="1" max="16" value="4"></label>
+              <label class="field">别名<input id="cfgAliases" placeholder="chat, coding" autocomplete="off"></label>
+              <label class="field">预测草稿<select id="cfgDraft"><option value="auto">自动 · 推荐</option><option value="mtp">MTP</option><option value="dflash2">DFlash2</option><option value="off">关闭</option></select></label>
+            </div>
+            <small class="muted" id="aliasHint">客户端可用这些名称请求该模型，多个别名用逗号分隔。</small>
+          </div>
+          <div class="form-sec">
+            <h3>服务接入</h3>
+            <div class="frow2 svc">
+              <label class="field">访问范围<select id="cfgScope"><option>仅本机 · 127.0.0.1</option><option>局域网 · 需启动时确认</option></select></label>
+              <label class="field">监听端口<input id="cfgPort" type="number" required min="1" max="65535" value="8080"></label>
+              <label class="field">API Token<input id="cfgToken" type="password" autocomplete="off" placeholder="可选，默认空"></label>
+            </div>
+          </div>
+          <div class="form-sec">
+            <div class="sec-head"><h3>额外启动参数</h3><button class="btn arg-add" type="button" id="addArg" aria-label="添加参数" title="添加参数">+</button></div>
+            <div class="kv-list" id="argList"></div>
+            <small class="muted" id="argHint">填写 <code>--flag value</code>，值可留空作为开关。表单已管理的参数不能在此覆盖；这里只保存演示配置。</small>
+          </div>
+          <footer class="formfoot">
+            <div class="foot-note"><span class="micro" id="footHint">保存只更新配置，不会启动或重启实例；启动与暂停用右上角按钮。</span></div>
+          </footer>
+        </form>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="page" id="engines">
+  <header class="pagehead">
+    <div>
+      <div class="eyebrow">ENGINE REGISTRY</div>
+      <h1>引擎管理</h1>
+      <p class="muted">默认不预装引擎：首次启动模型时自动下载并校验。安装后，版本、回滚与更新才会出现在这里。</p>
+    </div>
+    <div class="actions">
+      <label class="statepicker">引擎状态预览<select id="engineScenario"><option value="empty">默认 · 未安装</option><option value="ready">已安装</option><option value="update">有可用更新</option></select></label>
+      <button class="btn primary" id="engineCheck">检查更新源</button>
+    </div>
+  </header>
+
+  <article class="panel engine-dir">
+    <div class="engine-dir-main">
+      <div class="eyebrow">ENGINE DIRECTORY</div>
+      <h2>引擎目录</h2>
+      <p class="muted">下载的引擎放在这里。切换目录只影响后续下载，不会移动已有引擎。</p>
+    </div>
+    <div class="engine-dir-input">
+      <input value="%LOCALAPPDATA%\Strata\components" aria-label="引擎目录">
+      <button class="btn">选择目录</button>
+      <button class="btn">恢复默认</button>
+    </div>
+  </article>
+
+  <p class="engine-none" id="engineNone">还没有已下载的引擎。首次启动模型时会自动下载到上面的目录。</p>
+
+  <div class="engine-stack" id="engineInstalled" hidden>
+    <article class="panel engine-family">
+      <header class="panelhead">
+        <div>
+          <div class="eyebrow">SHARED ENGINE · FAMILY QWEN</div>
+          <h2>Qwen 及通用模型</h2>
+          <p class="muted">组件 <code>strata-engine</code>，供 Qwen3.8-Flash-Next、Qwen3.6-35B-A3B 等共用；更新与回滚只作用于这一个族。</p>
+        </div>
+        <div class="actions"><span class="badge" id="engineActiveBadge">已激活 · v0.1.74 · CUDA 12</span><span class="badge warned" id="engineUpdateBadge" hidden>有可用更新</span><button class="btn">检查更新</button></div>
+      </header>
+      <div class="engine-rows">
+        <div class="engine-row engine-row--update">
+          <div>
+            <div class="engine-id"><strong>v0.1.75</strong><span class="badge warned">可更新</span><span class="micro">CUDA 12 · sm_80+</span></div>
+            <p class="engine-meta">下载 824 MB · 更新前需停止当前服务 · 更新后保留 v0.1.74 以便回滚</p>
+          </div>
+          <div class="actions"><button class="btn">查看更新计划</button><button class="btn primary">下载并安装</button></div>
+        </div>
+        <div class="engine-row">
+          <div>
+            <div class="engine-id"><strong>v0.1.74</strong><span class="badge">已激活</span><span class="micro">CUDA 12 · sm_80+</span></div>
+            <p class="engine-meta">当前正在使用 · 签名与文件校验通过 · 正在使用的引擎不可删除</p>
+          </div>
+          <div class="actions"><button class="btn">校验文件</button></div>
+        </div>
+        <div class="engine-row">
+          <div>
+            <div class="engine-id"><strong>v0.1.73</strong><span class="badge ready">保留版本</span><span class="micro">CUDA 12 · sm_80+</span></div>
+            <p class="engine-meta">上一个可用版本 · 801 MB · 回滚后仍保留 v0.1.74</p>
+          </div>
+          <div class="actions"><button class="btn">回滚至此版本</button><button class="btn danger">删除旧版本</button></div>
+        </div>
+      </div>
+      <footer class="engine-foot"><span>已安装 2 个版本 · 1.6 GB</span><span>模型库中 3 个配置使用此引擎</span></footer>
+    </article>
+
+    <article class="panel engine-family">
+      <header class="panelhead">
+        <div>
+          <div class="eyebrow">MODEL ENGINE · SHAPE Q4_LITE</div>
+          <h2>Qwen4-35B-A3B 专属引擎</h2>
+          <p class="muted">组件 <code>strata-q4-lite</code>，供 <code>qwen4exp_q4_lite</code> 几何的 Qwen4-35B-A3B 使用；装在 <code>components\shapes\q4_lite\engine\</code>，与通用引擎互不替换。</p>
+        </div>
+        <div class="actions"><span class="badge">已激活 · v0.1.77 · CUDA 12</span><button class="btn">检查更新</button></div>
+      </header>
+      <div class="engine-rows">
+        <div class="engine-row">
+          <div>
+            <div class="engine-id"><strong>v0.1.77</strong><span class="badge">已激活</span><span class="micro">CUDA 12 · sm_89+</span></div>
+            <p class="engine-meta">当前正在使用 · 模型首次启动时下载 · 签名与文件校验通过</p>
+          </div>
+          <div class="actions"><button class="btn">校验文件</button></div>
+        </div>
+        <div class="engine-row">
+          <div>
+            <div class="engine-id"><strong>v0.1.75.1</strong><span class="badge ready">保留版本</span><span class="micro">CUDA 12 · sm_89+</span></div>
+            <p class="engine-meta">上一个可用版本 · 1.2 GB · 只影响使用该几何的模型</p>
+          </div>
+          <div class="actions"><button class="btn">回滚至此版本</button><button class="btn danger">删除旧版本</button></div>
+        </div>
+      </div>
+      <footer class="engine-foot"><span>已安装 2 个版本 · 1.3 GB</span><span>由模型「Qwen4-35B-A3B」使用</span></footer>
+    </article>
+  </div>
+</section>
+<section class="page" id="settings">
+  <header class="pagehead"><div><div class="eyebrow">PREFERENCES</div><h1>设置</h1><p class="muted">配置存储、桌面行为、更新源与运行时维护；更改会立即保存。</p></div><div class="actions"><button class="btn">恢复默认</button></div></header>
+  <div class="grid2"><article class="panel"><div class="eyebrow">DIRECTORIES</div><h2>目录与存储</h2><div class="stack"><label class="field">模型目录 <input value="%LOCALAPPDATA%\Strata\data"></label><div class="actions"><button class="btn">选择目录</button><button class="btn">检查可写空间</button></div><label class="field">引擎目录 <input value="%LOCALAPPDATA%\Strata\components" aria-label="引擎目录"></label><div class="actions"><button class="btn">选择目录</button><button class="btn">恢复默认</button></div></div><p class="muted">切换引擎目录只影响后续下载，不会移动已有引擎；需要隔离时换一个独立目录即可。</p></article>
+  <article class="panel"><div class="eyebrow">WINDOWS INTEGRATION</div><h2>桌面与启动</h2><div class="row"><label><input type="checkbox" checked> 启用系统托盘</label><span class="badge">默认开启</span></div><div class="row"><label><input type="checkbox"> 随 Windows 登录启动</label><small class="muted">未注册</small></div><p class="muted">登录后仅启动管理器，不自动恢复推理服务。</p><div class="stack"><label class="field">关闭窗口时 <select><option>最小化到托盘</option><option>退出应用并停止服务</option></select></label><label class="field">界面语言 <select><option>简体中文</option><option>English</option></select></label></div></article></div>
+  <article class="panel"><div class="panelhead"><div><div class="eyebrow">MAINTENANCE</div><h2>更新与维护</h2></div><span class="badge">独立版本通道</span></div><div class="row"><div><strong id="cliVersion">CLI 运行时 · v0.2.29</strong><p class="muted">私有运行时，含 CPython；不修改系统 PATH。</p></div><div class="actions"><button class="btn">检查更新</button><button class="btn" data-history="cli">选择历史版本</button></div></div><div class="row"><div><strong id="configVersion">Strata 配置文件 · v0.2.29</strong><p class="muted">随 Strata 发行版提供（2026-12-08）；模型清单、默认参数与调优表从 Releases 发布包拉取，不覆盖本地自定义。</p></div><div class="actions"><button class="btn">检查更新</button><button class="btn" data-history="config">选择历史版本</button></div></div><div class="row"><div><strong>桌面管理器 · v0.4.0</strong><p class="muted">应用自身更新，不影响上游引擎与模型版本。</p></div><button class="btn">检查应用更新</button></div><div class="row"><div><strong>首次启动向导</strong><p class="muted">重新检查环境和安装计划。</p></div><button class="btn" data-go="setup">打开向导</button></div><div class="row"><div><strong>自动更新与清理</strong><p class="muted">自动安装最新稳定版；保留当前与上一可回滚版本，仅清理其他未占用旧版本。</p></div><div class="actions"><label class="checkline"><input type="checkbox" id="autoUpdate" checked> 自动更新</label><label class="checkline"><input type="checkbox" id="autoClean" checked> 自动删除旧版本</label></div></div></article>
+  <article class="panel"><div class="eyebrow">ADVANCED</div><h2>高级配置</h2><div class="grid2"><label class="field">更新源 · GitHub Releases <input value="https://github.com/Niko1221/Strata/releases" placeholder="https://github.com/owner/repo/releases"></label><label class="field">HTTP 代理 <input placeholder="留空以使用系统代理"></label></div><p class="micro">CLI、引擎组件与 Strata 配置文件都从这个 Releases 页面获取，只读取标记为 Latest 的最新稳定版，并自动选择匹配本机的文件。</p></article>
+</section>
+<section class="page" id="logs">
+  <header class="pagehead"><div><div class="eyebrow">DIAGNOSTICS</div><h1>日志与诊断</h1><p class="muted">查看 CLI 与模型状态，以及最近的控制台输出。</p></div></header>
+  <div class="grid2">
+    <article class="panel">
+      <div class="panelhead"><div><div class="eyebrow">CLI</div><h2>CLI 状态</h2></div><span class="badge">正常</span></div>
+      <div class="row"><span>版本</span><strong>v0.2.29</strong></div>
+      <div class="row"><span>运行时</span><span>私有 Python · 未修改 PATH</span></div>
+      <div class="row"><span>入口</span><code>runtime\current\strata.exe</code></div>
+      <div class="row"><span>最近退出码</span><strong>0 · 成功</strong></div>
+    </article>
+    <article class="panel">
+      <div class="panelhead"><div><div class="eyebrow">MODEL</div><h2>模型状态</h2></div><span class="badge pi-run" id="diagBadge">运行中</span></div>
+      <div class="row"><span>配置</span><strong id="diagProfile">default</strong></div>
+      <div class="row"><span>模型</span><strong id="diagModel">Qwen3-8B · Q4_K_M</strong></div>
+      <div class="row"><span>服务</span><span id="diagService">就绪 · 127.0.0.1:8080</span></div>
+      <div class="row"><span>引擎</span><span id="diagEngine">v0.1.74 · CUDA 12</span></div>
+    </article>
+  </div>
+  <article class="panel log-console">
+    <div class="panelhead"><div><div class="eyebrow">CONSOLE</div><h2>运行日志</h2></div><div class="actions"><span class="micro">示例日志</span><button class="btn">复制</button><button class="btn">清空</button></div></div>
+    <div class="console" role="log" aria-label="运行日志">
+      <div class="logline"><span class="t">10:41:55</span><span class="lv info">INFO</span><span>runtime started · pid 18420 · <span class="dim">runtime\current\strata.exe</span></span></div>
+      <div class="logline"><span class="t">10:41:58</span><span class="lv info">INFO</span><span>update check · no newer CLI or engine for this computer</span></div>
+      <div class="logline"><span class="t">10:42:09</span><span class="lv info">INFO</span><span>serve · profile default · parallel 4 · host 127.0.0.1 · port 8080</span></div>
+      <div class="logline"><span class="t">10:42:12</span><span class="lv warn">WARN</span><span>draft layer not found; starting without MTP</span></div>
+      <div class="logline"><span class="t">10:42:15</span><span class="lv info">INFO</span><span>engine verified · strata-engine v0.1.74 · CUDA 12 · signature and hashes ok</span></div>
+      <div class="logline"><span class="t">10:42:17</span><span class="lv info">INFO</span><span>model loaded in 4.2 s · Qwen3-8B · Q4_K_M · context 32768</span></div>
+      <div class="logline"><span class="t">10:42:18</span><span class="lv ok">READY</span><span>service listening at <code>http://127.0.0.1:8080/v1</code></span></div>
+      <div class="logline"><span class="t">10:42:20</span><span class="lv info">$</span><span>strata status --profile default</span></div>
+      <div class="logline"><span class="t"></span><span></span><span class="dim">state=ready  port=8080  model=qwen3-8b  uptime=01:24:16</span></div>
+    </div>
+  </article>
+</section>
+<section class="page" id="setup">
+  <header class="pagehead">
+    <div>
+      <div class="eyebrow">GUIDED SETUP</div>
+      <h1>首次启动向导</h1>
+      <p class="muted">只需选择模型和引擎的存放位置；内容会在首次启动时自动下载到这些目录。</p>
+    </div>
+    <span class="badge">2 项准备</span>
+  </header>
+
+  <article class="panel setup-panel">
+    <div class="setup-step setup-step--single">
+      <div class="setup-num">1</div>
+      <div class="setup-main">
+        <div class="setup-title"><h2>模型位置</h2><span class="badge ready">默认目录</span></div>
+        <p class="muted">下载的模型放在这里；切换目录只影响后续下载，不会移动已有模型。</p>
+        <div class="setup-path">
+          <input value="%LOCALAPPDATA%\Strata\data" aria-label="模型目录">
+          <button class="btn">选择目录</button>
+          <button class="btn">恢复默认</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="setup-step setup-step--single">
+      <div class="setup-num">2</div>
+      <div class="setup-main">
+        <div class="setup-title"><h2>引擎位置</h2><span class="badge ready">默认目录</span></div>
+        <p class="muted">下载的引擎放在这里；切换目录只影响后续下载，不会移动已有文件。</p>
+        <div class="setup-path">
+          <input value="%LOCALAPPDATA%\Strata\components" aria-label="引擎目录">
+          <button class="btn">选择目录</button>
+          <button class="btn">恢复默认</button>
+        </div>
+      </div>
+    </div>
+
+    <footer class="setup-foot">
+      <p class="micro">保存后前往模型库选择模型；下载与后续更新都会使用上面的位置。</p>
+      <div class="actions"><button class="btn" data-go="overview">跳过向导</button><button class="btn primary" data-go="models">保存并继续</button></div>
+    </footer>
+  </article>
+</section>
+</div></main></div><footer class="statusbar"><div><i class="dot"></i> 本地工作站 <span>｜</span> <b id="crumb">概览</b></div><div>界面原型 · 模拟数据 <span>｜</span> Windows x64</div></footer></div></div><div id="park" hidden><p id="parkmsg"></p><button class="primary" data-win="open">重新打开窗口</button></div><dialog id="connect"><div class="dialog-head"><div><div class="kicker">CONNECTION</div><h2>客户端接入</h2></div><span class="badge" id="scope">仅本机</span></div><p class="muted">在兼容 OpenAI 的客户端填入以下三项。Key 默认掩码，可临时显示。</p><div id="creds"></div><p class="micro">Windows CMD · 测试模型列表</p><pre id="connectionExample"></pre><form method="dialog"><span id="connectNotice" role="status"></span><button type="button" id="copyExample">复制示例</button><button autofocus>关闭</button></form></dialog><dialog id="confirmArg"><div class="dialog-head"><div><div class="kicker">REMOVE PARAMETER</div><h2>删除启动参数</h2></div></div><p class="muted" id="confirmArgText">确定删除该参数？</p><form><button type="button" id="confirmArgNo">取消</button><button type="button" class="danger" id="confirmArgYes">删除</button></form></dialog><dialog id="confirmLan"><div class="dialog-head"><div><div class="kicker">LAN ACCESS</div><h2>开放局域网访问？</h2></div></div><p class="muted" id="lanText">启动后将允许同网设备访问该实例。</p><form><button type="button" id="confirmLanNo">取消</button><button type="button" class="primary" id="confirmLanYes">确认启动</button></form></dialog><dialog id="history"><div class="dialog-head"><div><div class="kicker" id="historyKicker">VERSION HISTORY</div><h2 id="historyTitle">选择历史版本</h2></div><span class="badge" id="historyCurrent">当前 v0.2.29</span></div><p class="muted" id="historyDesc">从 Releases 读取已发布的稳定版本；切换后保留可回滚记录。</p><p class="micro" id="historyKeep">默认保留当前与上一可回滚版本；清理不影响这两个版本。关闭自动清理可保留更多版本。</p><div id="historyList"></div><div id="historyProgress" hidden style="margin-top:12px"><div class="flex"><span class="micro" id="historyProgLabel">正在下载</span><span class="mono micro" id="historyProgPct">0%</span></div><div class="bar" style="margin:7px 0 10px"><i id="historyProgBar" style="width:0%"></i></div><div class="actions"><button type="button" class="btn" id="historyCancel">取消下载</button></div></div><form method="dialog"><button type="button" class="btn" id="historyClean">删除本地旧版本</button><button>关闭</button></form></dialog><div id="notice" role="status" class="toast"></div>
+<!-- 演示配置：按 Strata 运行配置（strata-*.json）的字段组织；更新时可直接替换成仓库里的真实配置。 -->
+<script type="application/json" id="strata-configs">
+{
+  "default": {
+    "display_name": "default",
+    "model": "qwen3",
+    "model_name": "Qwen3-8B",
+    "backend": "cuda",
+    "arch": "qwen3",
+    "quant": "Q4_K_M · 推荐",
+    "args": ["--max-context", "32768"],
+    "parallel": 4,
+    "aliases": [],
+    "drafting": "auto",
+    "host": "127.0.0.1",
+    "port": 8080,
+    "api_key": "",
+    "user_args": []
+  },
+  "coder": {
+    "display_name": "代码助手",
+    "model": "coder",
+    "model_name": "Qwen2.5 Coder 7B",
+    "backend": "cuda",
+    "arch": "qwen3",
+    "quant": "Q4_K_M · 推荐",
+    "args": ["--max-context", "32768"],
+    "parallel": 2,
+    "aliases": ["coder"],
+    "drafting": "auto",
+    "host": "127.0.0.1",
+    "port": 8081,
+    "api_key": "",
+    "user_args": []
+  },
+  "chat": {
+    "display_name": "轻量对话",
+    "model": "gemma",
+    "model_name": "Gemma 3 4B",
+    "backend": "cuda",
+    "arch": "qwen3",
+    "quant": "Q4_K_M · 推荐",
+    "args": ["--max-context", "16384"],
+    "parallel": 2,
+    "aliases": ["chat"],
+    "drafting": "auto",
+    "host": "127.0.0.1",
+    "port": 8082,
+    "api_key": "",
+    "user_args": []
+  }
+}
+</script>
+<script>function fitWindow(){const pad=innerWidth>=1320&&innerHeight>=840?40:0;const f=Math.min(1,(innerWidth-pad)/1280,(innerHeight-pad)/800);let stage=document.querySelector('#stage');stage.style.width=(1280*f)+'px';stage.style.height=(800*f)+'px';document.querySelector('.appwindow').style.transform='scale('+f+')'}addEventListener('resize',fitWindow);fitWindow();
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];const pages={overview:['概览','M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],models:['模型库','m3 8 9-5 9 5-9 5z M3 12l9 5 9-5 M3 16l9 5 9-5'],engines:['引擎','M6 6h12v12H6z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4 M10 10h4v4h-4z'],settings:['设置','m12 2 8 5v10l-8 5-8-5V7z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'],logs:['日志与诊断','M5 3h14v18H5z M8 8h8M8 12h8M8 16h5'],setup:['首启向导','m3 18 6-12 4 8 3-5 5 9z']};const icon=d=>`<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;$('#nav').innerHTML=Object.entries(pages).map(([id,[name,d]],i)=>(i===0?'<div class="group">工作空间</div>':i===3?'<div class="group">系统管理</div>':'')+`<button data-go="${id}">${icon(d)}${name}</button>`).join('');function go(id){if(!pages[id])id='overview';$$('.page').forEach(e=>e.classList.toggle('on',e.id===id));$$('nav button').forEach(e=>{e.classList.toggle('active',e.dataset.go===id);if(e.dataset.go===id)e.setAttribute('aria-current','page');else e.removeAttribute('aria-current')});$('#crumb').textContent=pages[id][0];document.querySelector('main').scrollTop=0}function route(){go(location.hash.slice(1))}window.addEventListener('hashchange',route);route();let t;function toast(text){$('#notice').textContent=text;clearTimeout(t);t=setTimeout(()=>$('#notice').textContent='',3000)}document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.go){location.hash=b.dataset.go;return}if(b.dataset.history){openHistory(b.dataset.history);return}if(b.id==='heroAction'||b.closest('dialog'))return;toast('界面预览：'+(b.getAttribute('aria-label')||b.textContent.trim())+'（未执行）')});
+const ns='http://www.w3.org/2000/svg';
+function path(parent,d,stroke,fill='none',opacity=1){let p=document.createElementNS(ns,'path');Object.entries({d,stroke,fill,opacity,'stroke-width':1.45,'vector-effect':'non-scaling-stroke'}).forEach(([k,v])=>p.setAttribute(k,v));parent.appendChild(p)}
+const engineDisplay='v0.1.74 · CUDA 12';
+const states={
+  ready:['服务已就绪','停止服务','模型已就绪'],
+  empty:['还没有可用模型','前往模型库','请先登记模型或新建配置。'],
+  stopped:['服务已停止','启动服务','启动上次使用的配置后即可获取接入信息。'],
+  loading:['正在加载模型','取消启动','模型尚未就绪，暂不能接入。'],
+  external:['发现外部服务实例','外部实例 · 只读','此实例不属于本应用，不会接管或停止它。'],
+  unknown:['暂时无法确认状态','重新检查','状态查询超时，暂不提供启停或接入。']
+};
+let runtimeMode='ready', activeRun=null, pendingRun=null, lastProfile='default', demoStart;
+function paint(){
+  const k=runtimeMode,r=states[k],run=activeRun||pendingRun,ok=k==='ready'&&!!activeRun;
+  const strip=$('#overview .service-strip');strip.dataset.state=k;
+  $('#scenario').value=k;
+  $('#headline').textContent=r[0];
+  $('#explain').textContent=ok?`${profileName(run.config)} · ${scopeShort(run.view.scope)}`:r[2];
+  $('#lamp').className='dot '+(ok?'':k==='unknown'||k==='external'?'warn':k==='loading'?'loading':'soft');
+  const b=$('#heroAction');b.classList.toggle('primary',k==='stopped'||k==='empty');b.classList.toggle('danger',k==='ready');b.disabled=k==='external';b.textContent=r[1];
+  const url=ok?`http://127.0.0.1:${run.config.port}/v1`:'—';
+  $('#endpointUrl').textContent=url;$('#copyUrl').disabled=!ok;$('#connectBtn').disabled=!ok;
+  if(!ok&&$('#connect').open)$('#connect').close();
+  paintFacts(k,run);paintMetrics(ok,k);
+}
+function renderConnection(){
+  if(runtimeMode!=='ready'||!activeRun)return;
+  const {config,view}=activeRun,url=`http://127.0.0.1:${config.port}/v1`;
+  const key=view.token, authorized=!!key;
+  $('#scope').textContent=scopeShort(view.scope);
+  $('#connectNotice').textContent='';
+  $('#creds').replaceChildren();
+  [['Base URL',url],['Model ID',modelCatalog[view.modelKey].id],['API Key',authorized?'•••• •••• ••••':'未配置']].forEach(([label,value],i)=>{
+    const row=document.createElement('div');row.className='conn';
+    const name=document.createElement('span');name.className='muted';name.textContent=label;
+    const code=document.createElement('code');code.textContent=value;
+    const b=document.createElement('button');b.className='iconbtn';b.type='button';
+    b.setAttribute('aria-label',i===2?'显示 API Key':'复制 '+label);
+    if(i===2){
+      b.textContent='显示';b.disabled=!authorized;b.setAttribute('aria-pressed','false');
+      b.onclick=()=>{const reveal=b.getAttribute('aria-pressed')==='false';code.textContent=reveal?key:value;b.textContent=reveal?'隐藏':'显示';b.setAttribute('aria-pressed',String(reveal));b.setAttribute('aria-label',reveal?'隐藏 API Key':'显示 API Key');};
+    }else{b.innerHTML=icon('M8 8h12v13H8z M16 8V3H3v13h5');b.onclick=()=>copyText(value,label,$('#connectNotice'));}
+    row.append(name,code,b);$('#creds').append(row);
+  });
+  $('#connectionExample').textContent=`curl.exe ${url}/models`+(authorized?' ^\n  -H "Authorization: Bearer %STRATA_API_KEY%"':'');
+  $('#connect').showModal();
+}
+async function copyText(value,label,status){
+  let text;
+  try{await navigator.clipboard.writeText(value);text=`已复制 ${label}`;}
+  catch{text=`未能写入剪贴板，请手动复制 ${label}。`;}
+  if(status)status.textContent=text;else toast(text);
+}
+function paintMetrics(ok,k){
+  const sample=ok&&activeRun.sample;
+  $('#speed').textContent=sample?'42.8':'—';
+  $('#prefill').textContent=sample?'1,284':'—';
+  document.querySelectorAll('#overview .throughput .unit').forEach(e=>e.style.display=sample?'':'none');
+  const counts={reqCount:214,promptTokens:14201,outputTokens:4441,cachedTokens:3120};
+  const session={...counts,totalTokens:counts.promptTokens+counts.outputTokens};
+  $('#cacheRate').textContent=sample?`${Math.round(counts.cachedTokens/counts.promptTokens*100)}%`:'';
+  Object.entries(session).forEach(([id,v])=>{const el=document.getElementById(id);if(el)el.textContent=sample?v.toLocaleString('en-US'):ok?'0':'—'});
+  document.querySelectorAll('#overview .session-stats small').forEach(e=>e.style.display=ok?'':'none');
+  $('#ram').innerHTML=sample?'18.2 <small>/ 32 GB</small>':'—';
+  $('#mem').innerHTML=sample?'8.4 <small>/ 24 GB</small>':'—';
+  $('#ramBar').style.width=sample?'57%':'0%'; $('#vramBar').style.width=sample?'35%':'0%';
+  $('#ramPct').textContent=sample?'57% 已用 · 整机':'暂无采样'; $('#vramPct').textContent=sample?'35% 已用 · RTX 4090':'暂无采样';
+  $('#pcieRate').innerHTML=sample?'3.1 <small>MB/s</small>':'—';
+  $('#pcieMeta').textContent=sample?'当前 Gen1 x16 · 最高 Gen4 x16':'暂无采样';
+  $('#charttag').textContent=sample?'最近 60 秒 · 模拟数据':ok?'空闲 · 等待请求':k==='unknown'?'采样已过期':'无有效采样';
+  const s=$('#trace'); s.replaceChildren();
+  for(const y of [14,58,102,146])path(s,`M0 ${y}H450`,'#293741');
+  for(const x of [0,90,180,270,360,450])path(s,`M${x} 14V146`,'#202e38');
+  const spark=$('#pcieTrace'); spark.replaceChildren(); path(spark,'M0 24H300','#243039');
+  s.setAttribute('aria-disabled',String(!sample));s.setAttribute('tabindex',sample?'0':'-1');
+  $('#sampleHint').textContent='双线独立刻度，仅比较趋势';
+  s.onpointermove=s.onpointerleave=s.onkeydown=s.onblur=null;
+  if(!sample)return;
+  const decodeRaw=Array.from({length:76},(_,i)=>.42+.30*Math.tanh((i-22)/12)+.10*Math.sin(i/3.2)+.05*Math.sin(i*.9)-.30*Math.exp(-((i-46)**2)/26)+.18*Math.exp(-((i-62)**2)/40));
+  const prefillRaw=Array.from({length:76},(_,i)=>{const burst=n=>Math.exp(-((i-n)**2)/5.5);return .16+.58*burst(13)+.34*burst(35)+.66*burst(53)+.28*burst(69)+.04*Math.sin(i*.7)});
+  const line=raw=>{const lo=Math.min(...raw),span=(Math.max(...raw)-lo)||1;return raw.map((v,i)=>[i*6,146-((v-lo)/span)*132])};
+  const toPath=pts=>'M'+pts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' L');
+  const decode=line(decodeRaw),prefill=line(prefillRaw),pd=toPath(decode);
+  s.innerHTML+='<defs><linearGradient id="decodeFill" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#6de1b8" stop-opacity=".22"/><stop offset="1" stop-color="#6de1b8" stop-opacity=".015"/></linearGradient></defs>';
+  path(s,pd+' L450 146H0Z','none','url(#decodeFill)');
+  path(s,pd,'#83dfb2','none',1);
+  path(s,toPath(prefill),'#8bbde6','none',.92);s.lastChild.setAttribute('stroke-dasharray','4 2.5');
+  for(const [pts,c] of [[decode,'#83dfb2'],[prefill,'#8bbde6']]){
+    const dotEl=document.createElementNS(ns,'circle'),end=pts[pts.length-1];
+    Object.entries({cx:Math.min(end[0],447.2),cy:end[1],r:2.4,fill:c}).forEach(([a,v])=>dotEl.setAttribute(a,v));
+    s.appendChild(dotEl);
+  }
+  // Scale the synthetic samples so the last plotted point matches each readout.
+  const timeText=i=>i===75?'现在':`${Math.round((75-i)*60/75)} 秒前`;
+  const values=(i)=>`${timeText(i)} · 生成 ${(42.8*decodeRaw[i]/decodeRaw[75]).toFixed(1)} · 预填充 ${Math.round(1284*prefillRaw[i]/prefillRaw[75]).toLocaleString('en-US')} tok/s`;
+  let pos=75;
+  path(s,'M450 14V146','#acc4d4','none',0);
+  const cursor=s.lastChild;
+  function showSample(i,visible){
+    pos=i;s.setAttribute('aria-valuenow',i);s.setAttribute('aria-valuetext',values(i));
+    cursor.setAttribute('d',`M${i*6} 14V146`);cursor.setAttribute('opacity',visible?'.65':'0');
+    $('#sampleHint').textContent=visible?values(i):'双线独立刻度，仅比较趋势';
+  }
+  showSample(75,false);
+  s.onpointermove=e=>{const box=s.getBoundingClientRect();showSample(Math.max(0,Math.min(75,Math.round((e.clientX-box.left)/box.width*75))),true);};
+  s.onpointerleave=s.onblur=()=>showSample(75,false);
+  s.onkeydown=e=>{
+    const next={ArrowLeft:pos-1,ArrowRight:pos+1,ArrowDown:pos-1,ArrowUp:pos+1,Home:0,End:75}[e.key];
+    if(next!==undefined){e.preventDefault();showSample(Math.max(0,Math.min(75,next)),true);}
+  };
+  const pciePts=Array.from({length:76},(_,i)=>[i*4,24.5-(1+10*Math.exp(-((i-16)**2)/1.4)+7*Math.exp(-((i-34)**2)/1.1)+5*Math.exp(-((i-37)**2)/1.1)+9*Math.exp(-((i-56)**2)/1.4))]);
+  path(spark,'M'+pciePts.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' L'),'#8bbde6','none',.9);
+}
+function paintFacts(k,run){
+  const view=run?.view;
+  const f=view?[modelCatalog[view.modelKey].name,view.quant.split(' · ')[0],view.ctx,engineDisplay,k==='loading'?'加载中':run.sample?'01:24:16':'刚启动']:Array(5).fill(k==='external'||k==='unknown'?'不可用':'—');
+  ['factModel','factQuant','factCtx','factEngine','factUptime'].forEach((id,i)=>{const el=document.getElementById(id);el.textContent=f[i];el.title=f[i];});
+}
+$('#scenario').onchange=()=>{
+  clearTimeout(demoStart);runtimeMode=$('#scenario').value;
+  activeRun=runtimeMode==='ready'?captureRun('default',true):null;
+  pendingRun=runtimeMode==='loading'?captureRun('default'):null;
+  refreshRuntimeViews();
+};
+$('#heroAction').onclick=()=>{
+  if(runtimeMode==='ready')pauseProfile(activeRun.key);
+  else if(runtimeMode==='stopped')requestStart(profiles[lastProfile]?lastProfile:Object.keys(profiles)[0]);
+  else if(runtimeMode==='loading'){clearTimeout(demoStart);pendingRun=null;runtimeMode='stopped';refreshRuntimeViews();}
+  else if(runtimeMode==='empty')location.hash='models';
+  else if(runtimeMode==='unknown')toast('模拟：暂未收到状态响应');
+};
+$('#connectBtn').onclick=e=>{e.stopPropagation();renderConnection();};
+$('#connect').addEventListener('close',()=>{$('#creds').replaceChildren();$('#connectNotice').textContent='';});
+$('#copyUrl').onclick=e=>{e.stopPropagation();copyText($('#endpointUrl').textContent,'Base URL');};
+$('#copyExample').onclick=()=>copyText($('#connectionExample').textContent,'示例',$('#connectNotice'));
+/* 模型库：配置列表 + 配置编辑器（界面演示） */
+const modelCatalog={
+  qwen3:{name:'Qwen3-8B',id:'qwen3-8b',vram:8.4},
+  gemma:{name:'Gemma 3 4B',id:'gemma-3-4b',vram:4.1},
+  coder:{name:'Qwen2.5 Coder 7B',id:'qwen2.5-coder-7b',vram:6.2,missing:true}
+};
+const draftWords={auto:'自动',mtp:'MTP',dflash2:'DFlash2',off:'关闭'};
+const normalizeAliases=v=>String(v||'').split(/[,，]/).map(s=>s.trim()).filter(Boolean).join(', ');
+/* 配置数据来自上面的 #strata-configs，字段与 Strata 的运行配置一致：
+   args（含 --max-context）、parallel、aliases、drafting、host、port、api_key、user_args。
+   从仓库更新时，把 strata-*.json 的内容替换进该 JSON 块即可。 */
+const profiles=JSON.parse(document.getElementById('strata-configs').textContent);
+let currentProfile='default',applied=null,profileSeq=4;
+const runningKey=()=>activeRun?.key;
+function captureRun(key,sample=false){
+  const config=structuredClone(sample?demoDefault:profiles[key]);
+  return {key:sample&&!profiles[key]?null:key,config,view:formFromConfig(config),sample};
+}
+const demoDefault=structuredClone(profiles.default);
+const $id=id=>document.getElementById(id);
+const CTX_FLAGS=['--max-context','--max-ctx','--ctx','--context'];
+const argValue=(args,flag)=>{const i=(Array.isArray(args)?args:[]).indexOf(flag);return i>=0?args[i+1]:undefined};
+const setArg=(args,flag,value)=>{const out=Array.isArray(args)?args.slice():[];const i=out.indexOf(flag);if(value==null||value===''){if(i>=0)out.splice(i,2);return out}if(i>=0){out[i+1]=String(value);return out}return [...out,flag,String(value)]};
+const ctxTokensOf=cfg=>{for(const f of CTX_FLAGS){const v=Number(argValue(cfg.args,f));if(Number.isFinite(v)&&v>0)return v}return 32768};
+const ctxLabelOf=cfg=>{const n=ctxTokensOf(cfg);return n%1024===0?`${n/1024}K`:`${n}`};
+const ctxTokens=label=>{const m=/^(\d+(?:\.\d+)?)\s*([km])?$/i.exec(String(label||'').trim());if(!m)return null;const n=Number(m[1]);return /m/i.test(m[2]||'')?Math.round(n*1048576):/k/i.test(m[2]||'')?Math.round(n*1024):Math.round(n)};
+const modelKeyOf=cfg=>{if(cfg.model&&modelCatalog[cfg.model])return cfg.model;const hit=Object.entries(modelCatalog).find(([,m])=>m.name===cfg.model_name);return hit?hit[0]:'qwen3'};
+const scopeLabel=host=>/^(0\.0\.0\.0|::|局域网)/.test(String(host||''))?'局域网 · 需启动时确认':'仅本机 · 127.0.0.1';
+const hostOfScope=scope=>String(scope||'').startsWith('局域网')?'0.0.0.0':'127.0.0.1';
+const rowsFromUserArgs=ua=>{const a=Array.isArray(ua)?ua:[],rows=[];for(let i=0;i<a.length;i++){const k=String(a[i]??'');if(!k.startsWith('--'))continue;let v='';if(i+1<a.length&&!String(a[i+1]).startsWith('--'))v=String(a[++i]);rows.push({k,v})}return rows};
+const userArgsFromRows=rows=>(rows||[]).filter(r=>r.k).flatMap(r=>r.v!==''?[r.k,r.v]:[r.k]);
+const profileName=p=>p.display_name||p.model_name||p.model||'未命名';
+/* 从 config 派生表单视图；表单改完再用 configFromForm 写回同一套字段。 */
+const formFromConfig=cfg=>({modelKey:modelKeyOf(cfg),quant:cfg.quant||'Q4_K_M · 推荐',ctx:ctxLabelOf(cfg),conc:String(cfg.parallel??1),aliases:normalizeAliases(Array.isArray(cfg.aliases)?cfg.aliases.join(', '):cfg.aliases||''),draft:cfg.drafting||'auto',port:String(cfg.port??8080),scope:scopeLabel(cfg.host),token:cfg.api_key||'',extra:rowsFromUserArgs(cfg.user_args||[])});
+const modelNameFor=(base,key)=>base.model_name&&(!base.model||base.model===key)?base.model_name:((modelCatalog[key]||{}).name||base.model_name);
+const configFromForm=(s,base)=>{const tokens=ctxTokens(s.ctx);let args=Array.isArray(base.args)?base.args.slice():[];CTX_FLAGS.forEach(f=>{args=setArg(args,f,null)});if(tokens)args=setArg(args,'--max-context',String(tokens));return {...base,model:s.modelKey,model_name:modelNameFor(base,s.modelKey),quant:s.quant,args,parallel:Math.max(1,Math.min(16,Number(s.conc)||1)),aliases:s.aliases?s.aliases.split(',').map(v=>v.trim()).filter(Boolean):[],drafting:s.draft||'auto',host:hostOfScope(s.scope),port:Number(s.port)||0,api_key:s.token||'',user_args:userArgsFromRows(s.extra)}};
+const formSnapshot=()=>({modelKey:$('#cfgModel').value,quant:$('#cfgQuant').value,ctx:$('#cfgCtx').value,conc:$('#cfgConc').value,aliases:normalizeAliases($('#cfgAliases').value),draft:$('#cfgDraft').value,port:$('#cfgPort').value,scope:$('#cfgScope').value,token:$('#cfgToken').value,extra:collectArgs()});
+const profileSnapshot=p=>formFromConfig(p);
+const changeLabels={modelKey:'模型',quant:'量化',ctx:'上下文',conc:'并发',aliases:'别名',draft:'预测草稿',port:'端口',scope:'访问范围',token:'API Token',extra:'额外参数'};
+const sameValue=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const escHtml=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+function collectArgs(){
+  return $$('#argList .kv-row').map(row=>({k:row.querySelector('.kv-k').value.trim(),v:row.querySelector('.kv-v').value.trim()})).filter(r=>r.k);
+}
+function renderArgs(list){
+  const box=$id('argList');if(!box)return;
+  const rows=Array.isArray(list)?list:[];
+  box.innerHTML=rows.length?rows.map(r=>`<div class="kv-row"><input class="kv-k mono" aria-label="参数名" placeholder="--flag" value="${escHtml(r.k)}"><input class="kv-v mono" aria-label="参数值" placeholder="值（可留空）" value="${escHtml(r.v)}"><button type="button" class="kv-del" aria-label="删除参数" title="删除参数">−</button></div>`).join(''):'<p class="kv-empty">暂无额外参数。</p>';
+}
+function addArgRow(k,v){
+  const box=$id('argList');if(!box)return;
+  const empty=box.querySelector('.kv-empty');if(empty)empty.remove();
+  const row=document.createElement('div');row.className='kv-row';
+  row.innerHTML='<input class="kv-k mono" aria-label="参数名" placeholder="--flag"><input class="kv-v mono" aria-label="参数值" placeholder="值（可留空）"><button type="button" class="kv-del" aria-label="删除参数" title="删除参数">−</button>';
+  row.querySelector('.kv-k').value=k||'';row.querySelector('.kv-v').value=v||'';
+  box.appendChild(row);row.querySelector('.kv-k').focus();renderChanges();
+}
+const scopeShort=s=>String(s).startsWith('局域网')?'局域网':'仅本机';
+function fmtChange(k,v){
+  if(k==='modelKey')return modelCatalog[v]?modelCatalog[v].name:String(v);
+  if(k==='quant')return String(v).split(' · ')[0];
+  if(k==='aliases')return v?String(v).split(',').map(s=>s.trim()).join('、'):'无';
+  if(k==='draft')return draftWords[v]||String(v);
+  if(k==='token')return v?'已填写':'为空';
+  if(k==='extra')return Array.isArray(v)&&v.length?v.map(r=>r.k).join('、'):'无';
+  return String(v);
+}
+function renderProfileList(){
+  const list=$id('profileList');
+  if(list)list.innerHTML=Object.entries(profiles).map(([key,p])=>{
+    const v=formFromConfig(p),m=modelCatalog[v.modelKey]||{name:p.model_name||v.modelKey},isRunning=key===runningKey();
+    const badges=[m.missing?'<span class="badge warned">待定位</span>':isRunning?'<span class="badge pi-run">运行中</span>':'<span class="badge ready">就绪</span>'].join('');
+    return `<button type="button" class="profile-item ${key===currentProfile?'on':''}" data-profile="${key}" aria-pressed="${key===currentProfile}"><span class="pi-top"><strong>${profileName(p)}</strong>${badges}</span><span class="pi-model">${m.name} · ${String(v.quant).split(' · ')[0]}</span><span class="pi-meta">${v.ctx} · 并发 ${v.conc} · ${p.host||'127.0.0.1'}:${p.port}</span></button>`;
+  }).join('');
+}
+function renderModelWarning(){
+  const m=modelCatalog[$('#cfgModel').value],warn=$id('modelWarn');
+  if(warn)warn.hidden=!(m&&m.missing);
+}
+function renderEditorHeader(){
+  const p=profiles[currentProfile],m=modelCatalog[$('#cfgModel').value];
+  if(!p||!m)return;
+  $id('profName').textContent=profileName(p);
+  $id('profSummary').textContent=`${m.name} · ${String($('#cfgQuant').value).split(' · ')[0]} · ${$('#cfgCtx').value} · ${hostOfScope($('#cfgScope').value)}:${$('#cfgPort').value}`;
+  const state=$id('profState');
+  if(m.missing){state.className='badge warned';state.textContent='模型待定位'}
+  else if(currentProfile===runningKey()){state.className='badge pi-run';state.textContent='运行中'}
+  else{state.className='badge ready';state.textContent='就绪'}
+}
+function renderChanges(){
+  const now=formSnapshot();if(!applied)applied=now;
+  const rows=[];
+  Object.keys(changeLabels).forEach(k=>{
+    if(sameValue(applied[k],now[k]))return;
+    rows.push({k,a:applied[k],b:now[k]});
+  });
+  const dirty=rows.length>0;
+  $id('dirtyBadge').hidden=!dirty;
+  renderModelWarning();
+  const hint=$id('footHint');
+  if(!dirty)hint.textContent='保存只更新配置，不会启动或重启实例；启动与暂停用右上角按钮。';
+  else{
+    const parts=rows.map(r=>r.k==='extra'?`额外参数 ${Array.isArray(r.b)?r.b.length:0} 项`:`${changeLabels[r.k]} ${fmtChange(r.k,r.a)}→${fmtChange(r.k,r.b)}`);
+    hint.textContent=`有 ${rows.length} 项未保存：${parts.slice(0,2).join('、')}${rows.length>2?' 等':''}。保存只更新配置，不会重启正在运行的实例。`;
+  }
+  renderEditorHeader();renderRunToggle();
+}
+function renderRunToggle(){
+  const btn=$id('runToggle');if(!btn)return;
+  const saved=formFromConfig(profiles[currentProfile]),m=modelCatalog[saved.modelKey],running=currentProfile===runningKey(),missing=!!m?.missing;
+  const blocked=['external','unknown','loading'].includes(runtimeMode);
+  btn.disabled=blocked||(!running&&missing);
+  btn.classList.toggle('primary',!running);
+  btn.classList.toggle('danger',running);
+  btn.textContent=running?'暂停服务':'启动服务';
+  btn.title=blocked?'当前状态不允许修改服务':running?'暂停当前实例，释放端口与显存':(missing?'模型文件缺失，请先重新定位并校验':'启动该配置；同一时间只运行一个实例');
+  const rm=$id('removeProfile');
+  if(rm){
+    const only=Object.keys(profiles).length<=1;
+    rm.disabled=running||only||pendingRun?.key===currentProfile;
+    rm.title=running?'运行中的配置不能移除，请先暂停实例':(only?'至少保留一个配置':'移除配置（不删除模型文件）');
+  }
+}
+function renderRuntime(){
+  const r=activeRun||pendingRun,p=r?.config,v=r?.view,m=v?modelCatalog[v.modelKey]:null,lamp=$id('runLamp');
+  $id('runProfile').textContent=p?profileName(p):'暂无受管实例';
+  const word=$id('runWord');word.hidden=!p;word.textContent=runtimeMode==='loading'?'加载中':'正在服务';
+  $id('runMeta').textContent=p?`${m.name} · ${p.host}:${p.port} · ${scopeShort(v.scope)}`:states[runtimeMode][0];
+  if(lamp)lamp.className=$('#lamp').className;
+  ['restartService','unloadModel'].forEach(id=>{$id(id).disabled=!activeRun});
+  $id('diagBadge').textContent=states[runtimeMode][0];
+  $id('diagBadge').className='badge '+(activeRun?'pi-run':['external','unknown'].includes(runtimeMode)?'warned':'ready');
+  $id('diagProfile').textContent=p?profileName(p):'—';
+  $id('diagModel').textContent=p?`${m.name} · ${v.quant.split(' · ')[0]}`:'—';
+  $id('diagService').textContent=p?`${states[runtimeMode][0]} · ${p.host}:${p.port}`:states[runtimeMode][0];
+  $id('diagEngine').textContent=p?engineDisplay:'—';
+}
+function refreshRuntimeViews(){paint();renderRuntime();renderProfileList();renderEditorHeader();renderRunToggle();}
+function setCtxSelect(label){
+  const sel=$('#cfgCtx');if(!sel||!label)return;
+  if(![...sel.options].some(o=>o.value===label)){const o=document.createElement('option');o.value=o.textContent=label;sel.appendChild(o)}
+}
+function loadProfile(key){
+  const p=profiles[key];if(!p)return;
+  currentProfile=key;
+  const v=formFromConfig(p);
+  setCtxSelect(v.ctx);
+  $('#cfgModel').value=v.modelKey;
+  $('#cfgQuant').value=v.quant;$('#cfgCtx').value=v.ctx;$('#cfgConc').value=v.conc;$('#cfgAliases').value=v.aliases;$('#cfgDraft').value=v.draft;$('#cfgPort').value=v.port;$('#cfgScope').value=v.scope;$('#cfgToken').value=v.token;
+  renderArgs(v.extra);
+  applied=profileSnapshot(p);
+  renderProfileList();renderModelWarning();renderChanges();
+}
+function saveProfileFromForm(){
+  profiles[currentProfile]=configFromForm(formSnapshot(),profiles[currentProfile]);
+}
+function startProfile(key){
+  const next=captureRun(key);
+  clearTimeout(demoStart);
+  lastProfile=key;
+  activeRun=null;pendingRun=next;runtimeMode='loading';refreshRuntimeViews();
+  demoStart=setTimeout(()=>{activeRun=next;pendingRun=null;runtimeMode='ready';refreshRuntimeViews();},850);
+}
+function pauseProfile(key){
+  if(!activeRun||activeRun.key!==key)return;
+  clearTimeout(demoStart);activeRun=null;pendingRun=null;runtimeMode='stopped';refreshRuntimeViews();
+  toast('演示：已停止服务');
+}
+$('#profileList').addEventListener('click',e=>{
+  const b=e.target.closest('.profile-item');if(!b)return;
+  e.stopPropagation();
+  if(b.dataset.profile!==currentProfile)loadProfile(b.dataset.profile);
+});
+$('#newProfile').addEventListener('click',e=>{
+  e.stopPropagation();
+  const n=profileSeq++,key='custom'+n;
+  profiles[key]={display_name:'新配置 '+n,model:'qwen3',model_name:'Qwen3-8B',backend:'cuda',arch:'qwen3',quant:'Q4_K_M · 推荐',args:['--max-context','32768'],parallel:4,aliases:[],drafting:'auto',host:'127.0.0.1',port:8080+n,api_key:'',user_args:[]};
+  renderProfileList();loadProfile(key);
+  toast('演示：已创建配置「'+profileName(profiles[key])+'」');
+});
+$('#cfgModel').addEventListener('change',()=>{renderModelWarning();renderChanges()});
+['cfgQuant','cfgCtx','cfgConc','cfgAliases','cfgDraft','cfgPort','cfgScope','cfgToken'].forEach(id=>{
+  const el=$id(id);if(!el)return;
+  el.addEventListener('input',()=>renderChanges());
+  el.addEventListener('change',()=>{renderModelWarning();renderChanges()});
+});
+let pendingArgRow=null;
+function removePendingArg(){
+  if(!pendingArgRow)return;
+  pendingArgRow.remove();pendingArgRow=null;
+  const box=$id('argList');
+  if(box&&!box.querySelector('.kv-row'))box.innerHTML='<p class="kv-empty">暂无额外参数。</p>';
+  renderChanges();
+}
+function askRemoveArg(row){
+  pendingArgRow=row;
+  const k=row.querySelector('.kv-k').value.trim(),v=row.querySelector('.kv-v').value.trim();
+  const label=k?`<code>${escHtml(k)}${v?' '+escHtml(v):''}</code>`:'这行参数';
+  const text=$id('confirmArgText');if(text)text.innerHTML=`确定删除 ${label}？`;
+  const dlg=$id('confirmArg');if(dlg)dlg.showModal();
+}
+$('#addArg').addEventListener('click',e=>{e.preventDefault();e.stopPropagation();addArgRow()});
+$('#argList').addEventListener('input',()=>renderChanges());
+$('#argList').addEventListener('click',e=>{
+  const b=e.target.closest('.kv-del');if(!b)return;
+  e.preventDefault();e.stopPropagation();
+  const row=b.closest('.kv-row');
+  const k=row.querySelector('.kv-k').value.trim(),v=row.querySelector('.kv-v').value.trim();
+  if(!k&&!v){pendingArgRow=row;removePendingArg();return}
+  askRemoveArg(row);
+});
+$('#confirmArgYes').addEventListener('click',e=>{e.stopPropagation();removePendingArg();$id('confirmArg').close()});
+$('#confirmArgNo').addEventListener('click',e=>{e.stopPropagation();pendingArgRow=null;$id('confirmArg').close()});
+$id('confirmArg').addEventListener('close',()=>{pendingArgRow=null});
+$('#configForm').addEventListener('submit',e=>{e.preventDefault();$('#saveDraft').click();});
+$('#saveDraft').addEventListener('click',e=>{
+  e.stopPropagation();
+  if(!$('#configForm').reportValidity())return;
+  const names=$$('#argList .kv-row').map(r=>[r.querySelector('.kv-k').value.trim(),r.querySelector('.kv-v').value.trim()]).filter(([k,v])=>k||v);
+  const reserved=/^--(?:max-context|max-ctx|ctx|context|parallel|alias(?:es)?|draft(?:ing)?|host|bind|port|api[-_]key|profile|die-with-pid|(?:if-)?owner-id|(?:if-)?instance-id|model(?:-path)?|backend|quant(?:ization)?)$/i;
+  if(names.some(([k])=>!/^--[a-z0-9][a-z0-9_-]*$/i.test(k)||reserved.test(k))||new Set(names.map(([k])=>k.toLowerCase())).size!==names.length){toast('额外参数须为不重复的 --flag，不能覆盖表单或实例归属参数。');return;}
+  saveProfileFromForm();applied=profileSnapshot(profiles[currentProfile]);
+  renderProfileList();renderModelWarning();renderChanges();renderRuntime();
+  toast('演示：配置「'+profileName(profiles[currentProfile])+'」已保存');
+});
+let pendingLan=null;
+function requestStart(key){
+  if(['loading','external','unknown'].includes(runtimeMode))return;
+  const p=profiles[key];if(!p)return;
+  const v=formFromConfig(p);
+  if(modelCatalog[v.modelKey]?.missing){toast('已保存配置的模型文件缺失，请重新定位或保存其他模型。');return;}
+  if(scopeShort(v.scope)==='仅本机'){startProfile(key);return;}
+  if(!v.token.trim()){toast('局域网访问必须设置 API Token。请先保存配置再启动。');if(location.hash!=='#models'){loadProfile(key);location.hash='models';}return;}
+  pendingLan=key;
+  $id('lanText').textContent=`「${profileName(p)}」将在 0.0.0.0:${p.port} 监听，能访问该端口的设备可尝试连接，必须提供 API Token。${activeRun?'确认后将停止当前实例。':''}`;
+  $id('confirmLan').showModal();
+}
+$('#confirmLanYes').addEventListener('click',e=>{e.stopPropagation();const key=pendingLan;pendingLan=null;$id('confirmLan').close();if(key)startProfile(key);});
+$('#confirmLanNo').addEventListener('click',e=>{e.stopPropagation();$id('confirmLan').close();});
+$id('confirmLan').addEventListener('close',()=>{pendingLan=null;});
+$('#runToggle').addEventListener('click',e=>{
+  e.stopPropagation();
+  if(currentProfile===runningKey())pauseProfile(currentProfile);
+  else requestStart(currentProfile);
+});
+$('#restartService').addEventListener('click',e=>{
+  e.stopPropagation();if(!activeRun)return;
+  // Restart the same immutable snapshot, not a later draft or saved edit.
+  const next={...activeRun,sample:false};activeRun=null;pendingRun=next;runtimeMode='loading';refreshRuntimeViews();
+  demoStart=setTimeout(()=>{activeRun=next;pendingRun=null;runtimeMode='ready';refreshRuntimeViews();},850);
+});
+$('#unloadModel').addEventListener('click',e=>{e.stopPropagation();if(activeRun)pauseProfile(activeRun.key);});
+$('#removeProfile').addEventListener('click',e=>{
+  e.stopPropagation();
+  if(currentProfile===runningKey()){toast('演示：运行中的配置不能移除，请先暂停实例');return}
+  if(Object.keys(profiles).length<=1){toast('演示：至少保留一个配置');return}
+  const name=profileName(profiles[currentProfile]);
+  delete profiles[currentProfile];
+  toast('演示：已移除配置「'+name+'」（模型文件保留）');
+  loadProfile(Object.keys(profiles)[0]);
+  renderRuntime();
+});
+activeRun=captureRun('default',true);loadProfile('default');refreshRuntimeViews();
+
+
+document.addEventListener('click',e=>{const b=e.target.closest('[data-win]');if(!b)return;e.stopImmediatePropagation();const mode=b.dataset.win;if(mode==='max'){let yes=document.body.classList.toggle('zoom');b.textContent=yes?'❐':'□';b.title=yes?'还原窗口':'最大化';b.setAttribute('aria-label',b.title);fitWindow()}else{let show=mode==='open';document.querySelector('#stage').hidden=!show;document.querySelector('#park').hidden=show;if(!show){document.querySelector('#parkmsg').textContent=mode==='min'?'窗口已最小化（模拟）':'窗口已收起到托盘（模拟）';document.querySelector('[data-win=open]').focus()}else document.querySelector('[data-win=min]').focus()}},true);
+
+/* 引擎页：默认没有引擎；模型首次启动并下载后，才显示已安装版本与更新 */
+const engineScenario=$('#engineScenario');
+function paintEngineState(){
+  if(!engineScenario)return;
+  const k=engineScenario.value;
+  const none=$id('engineNone'),installed=$id('engineInstalled');
+  if(none)none.hidden=k!=='empty';
+  if(installed)installed.hidden=k==='empty';
+  $$('#engineInstalled .engine-row--update').forEach(r=>r.hidden=k!=='update');
+  const ub=$id('engineUpdateBadge');if(ub)ub.hidden=k!=='update';
+  const btn=$id('engineCheck');if(btn){btn.hidden=k==='empty';btn.textContent='检查更新';}
+}
+if(engineScenario)engineScenario.onchange=paintEngineState;
+paintEngineState();
+
+/* 更新与维护：选择历史版本（演示） */
+const historySets={
+  cli:{title:'CLI 版本历史',desc:'切换时自动处理依赖：本地没有该版本会先从 Releases 下载并校验，然后直接使用。',
+    items:[['v0.2.29','2026-12-08','current',''],['v0.2.28','2026-11-21','local',''],['v0.2.27','2026-11-02','remote','≈ 68 MB'],['v0.2.25','2026-10-14','remote','≈ 67 MB'],['v0.2.23','2026-09-27','remote','≈ 66 MB']]},
+  config:{title:'Strata 配置文件版本历史',desc:'切换时自动处理依赖：本地没有该版本会先从 Releases 获取，再恢复对应的模型清单与默认参数。',
+    items:[['v0.2.29','2026-12-08','current',''],['v0.2.28','2026-11-21','local',''],['v0.2.27','2026-11-02','remote','≈ 2.1 MB'],['v0.2.25','2026-10-14','remote','≈ 2.0 MB'],['v0.2.23','2026-09-27','remote','≈ 2.0 MB']]}
+};
+const historyDownloaded={cli:new Set(['v0.2.29','v0.2.28']),config:new Set(['v0.2.29','v0.2.28'])};
+const historyRollback={cli:'v0.2.28',config:'v0.2.28'};
+const historyCurrent={cli:'v0.2.29',config:'v0.2.29'};
+let historyTimer=null,historyKind='cli';
+function resetHistoryProgress(){
+  clearInterval(historyTimer);historyTimer=null;
+  const p=$id('historyProgress');
+  if(p)p.hidden=true;
+  const bar=$id('historyProgBar');if(bar)bar.style.width='0%';
+  const pct=$id('historyProgPct');if(pct)pct.textContent='0%';
+  document.querySelectorAll('#historyList button').forEach(b=>b.disabled=false);
+}
+function autoCleanOn(){return $id('autoClean').checked;}
+function applyHistoryVersion(kind,v){
+  const previous=historyCurrent[kind];historyCurrent[kind]=v;historyRollback[kind]=previous;
+  const el=$id(kind==='cli'?'cliVersion':'configVersion');
+  if(el)el.textContent=(kind==='cli'?'CLI 运行时 · ':'Strata 配置文件 · ')+v;
+  if(autoCleanOn())historyDownloaded[kind]=new Set([v,previous]);
+  else{historyDownloaded[kind].add(previous);historyDownloaded[kind].add(v);}
+}
+function renderHistoryList(kind){
+  const set=historySets[kind],cur=historyCurrent[kind];
+  $id('historyCurrent').textContent='当前 '+cur;
+  $id('historyList').innerHTML=set.items.map(([v,d,state,size])=>{
+    if(v===cur)return `<div class="row"><div><strong>${v}</strong><p class="muted">${d}</p></div><span class="badge">当前</span></div>`;
+    const downloaded=historyDownloaded[kind].has(v);
+    const meta=[d,downloaded?'已下载':'未下载',size].filter(Boolean).join(' · ');
+    return `<div class="row"><div><strong>${v}</strong><p class="muted">${meta}</p></div><button class="btn" data-ver="${v}">切换</button></div>`;
+  }).join('');
+}
+function startHistoryDownload(kind,v){
+  const prog=$id('historyProgress');
+  prog.hidden=false;
+  $id('historyProgLabel').textContent='正在下载 '+v;
+  document.querySelectorAll('#historyList button').forEach(b=>b.disabled=true);
+  let pct=0;
+  historyTimer=setInterval(()=>{
+    pct=Math.min(100,pct+3+Math.round(Math.random()*7));
+    $id('historyProgBar').style.width=pct+'%';
+    $id('historyProgPct').textContent=pct+'%';
+    if(pct>=100){
+      clearInterval(historyTimer);historyTimer=null;
+      const cleaned=autoCleanOn();
+      applyHistoryVersion(kind,v);
+      toast(`已下载并切换到 ${v}${cleaned?'，已模拟清理可删除的旧版本':''}`);
+      $id('history').close();
+    }
+  },110);
+}
+function openHistory(kind){
+  const set=historySets[kind]||historySets.cli,dlg=$id('history');
+  if(!dlg)return;
+  historyKind=kind;
+  resetHistoryProgress();
+  $id('historyKicker').textContent=kind==='config'?'CONFIG HISTORY':'CLI HISTORY';
+  $id('historyTitle').textContent=set.title;
+  $id('historyDesc').textContent=set.desc;
+  renderHistoryList(kind);
+  $id('historyList').onclick=e=>{
+    const b=e.target.closest('button[data-ver]');if(!b)return;
+    const v=b.dataset.ver;
+    if(historyDownloaded[kind].has(v)){
+      const cleaned=autoCleanOn();
+      applyHistoryVersion(kind,v);
+      toast(`已切换到 ${v}${cleaned?'，已模拟清理可删除的旧版本':''}`);
+      dlg.close();
+    }else{
+      startHistoryDownload(kind,v);
+    }
+  };
+  dlg.showModal();
+}
+const historyDlg=$id('history');
+if(historyDlg){
+  historyDlg.addEventListener('close',resetHistoryProgress);
+  $id('historyCancel').addEventListener('click',resetHistoryProgress);
+  $id('historyClean').addEventListener('click',()=>{
+    if(historyTimer){toast('请先完成或取消当前下载。');return;}
+    const cur=historyCurrent[historyKind];
+    historyDownloaded[historyKind]=new Set([cur,historyRollback[historyKind]]);
+    renderHistoryList(historyKind);
+    toast('演示：已清理其他旧版本，保留回滚版本');
+  });
+}
+</script></body></html>
