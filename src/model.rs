@@ -1,7 +1,7 @@
 //! 应用领域数据。当前阶段为界面骨架，数据全部可替换为真实适配器快照。
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -484,13 +484,13 @@ impl Settings {
 fn asset_dir(configured: &str, default: &str) -> PathBuf {
     let path = configured.trim();
     if path.is_empty() {
-        default_portable_root().join(default)
+        app_install_root().join(default)
     } else {
         app_install_root().join(path)
     }
 }
 
-/// 发布版以 exe 目录为根；标准 Cargo Debug 构建沿用工作区的 `cli`。
+/// 发布版以 exe 目录为根；标准 Cargo Debug 构建沿用工作区根目录。
 pub fn app_install_root() -> PathBuf {
     let exe = std::env::current_exe().expect("cannot locate Strata Base UI executable");
     let exe_dir = exe.parent().expect("executable has no parent directory");
@@ -506,9 +506,29 @@ pub fn app_install_root() -> PathBuf {
     exe_dir.to_path_buf()
 }
 
-/// 默认便携目录：`<程序目录>\cli`（开发时即 `<项目根>\cli`）。
+/// 默认模型目录：`<程序目录>\models`（开发时即 `<项目根>\models`）。
+pub fn default_models_root() -> PathBuf {
+    app_install_root().join("models")
+}
+
+/// 默认引擎/组件目录：`<程序目录>\components`（开发时即 `<项目根>\components`）。
+pub fn default_components_root() -> PathBuf {
+    app_install_root().join("components")
+}
+
+/// 默认便携目录：`<程序目录>\cli`（开发时即 `<项目根>\cli`），只放 CLI 自身的运行数据。
 pub fn default_portable_root() -> PathBuf {
     app_install_root().join("cli")
+}
+
+/// 由 CLI 根反推程序根：`...\cli` 的上一级，其它路径原样返回。
+pub fn install_root_for(portable_root: &Path) -> &Path {
+    match portable_root.file_name() {
+        Some(name) if name.eq_ignore_ascii_case("cli") => {
+            portable_root.parent().unwrap_or(portable_root)
+        }
+        _ => portable_root,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

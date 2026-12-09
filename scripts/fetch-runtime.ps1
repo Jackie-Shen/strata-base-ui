@@ -1,10 +1,10 @@
-﻿# 获取 Strata Control 运行时并放进便携目录 cli\components\control。
+﻿# 获取 Strata Control 运行时并放进便携目录 components\control。
 #
 # 默认从 GitHub Releases 下载最新的 Windows x86_64 Control 包；
 # 也可以用 -Source 指定本地已安装的 Control 目录，避免重复下载。
 #
 #   .\scripts\fetch-runtime.ps1
-#   .\scripts\fetch-runtime.ps1 -Source 'D:\path\to\cli\components\control'
+#   .\scripts\fetch-runtime.ps1 -Source 'D:\path\to\components\control'
 #   .\scripts\fetch-runtime.ps1 -Version v0.2.29
 #
 [CmdletBinding()]
@@ -23,7 +23,11 @@ $ProgressPreference = 'SilentlyContinue'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 if (-not $Root) {
-    $Root = Join-Path $repoRoot 'cli'
+    $Root = $repoRoot
+}
+# 兼容传 cli 根目录：运行时统一放到程序根的 components 下。
+if ((Split-Path -Leaf $Root) -ieq 'cli') {
+    $Root = Split-Path -Parent $Root
 }
 $controlDir = Join-Path $Root 'components\control'
 

@@ -16,7 +16,7 @@ Copy `target\release\strata-base-ui.exe` to a writable directory before launchin
 
 ### Set up the Strata runtime
 
-Get the Windows CLI from the [official Strata releases](https://github.com/Niko1221/Strata/releases). For development, the script can drop the latest Control package into `cli\components\control\`:
+Get the Windows CLI from the [official Strata releases](https://github.com/Niko1221/Strata/releases). For development, the script can drop the latest Control package into `components\control\`:
 
 ```powershell
 .\scripts\fetch-runtime.ps1
@@ -25,12 +25,12 @@ Get the Windows CLI from the [official Strata releases](https://github.com/Niko1
 You can also reuse an installed runtime and skip the download:
 
 ```powershell
-.\scripts\fetch-runtime.ps1 -Source 'D:\path\to\cli\components\control'
+.\scripts\fetch-runtime.ps1 -Source 'D:\path\to\components\control'
 ```
 
 Either way, you can connect the runtime as follows:
 
-- **Use a runtime inside the package.** Place a standalone `strata.exe` at `cli\strata.exe`. For a Control package with embedded Python, put the complete version directory under `cli\components\control\<version>\`, keeping `strata.py`, `python\python.exe`, and the accompanying files together. `fetch-runtime.ps1` does this automatically and writes `active.json`.
+- **Use a runtime inside the package.** Place a standalone `strata.exe` at `cli\strata.exe`. For a Control package with embedded Python, put the complete version directory under `components\control\<version>\`, keeping `strata.py`, `python\python.exe`, and the accompanying files together. `fetch-runtime.ps1` does this automatically and writes `active.json`.
 - **Point to an installed CLI.** In the same PowerShell session that launches the UI, set `STRATA_CLI` to an absolute path to a trusted `strata.exe` or the Control package's `bin\strata.cmd`. The `.cmd` entry requires Python and `strata.py` from the same Control package. For example:
 
   ```powershell
@@ -42,28 +42,28 @@ Runtime discovery defaults to the package. Clear `STRATA_CLI` and restart to swi
 
 ### Package a portable release
 
-`package-release.ps1` ensures a usable runtime exists under `cli\components\control` (downloading the latest one if needed), builds the release, and packages the executable, license, `START-HERE.txt`, `Prepare-Model.cmd`, and the active Control runtime into `release\`:
+`package-release.ps1` ensures a usable runtime exists under `components\control` (downloading the latest one if needed), builds the release, and packages the executable, license, `START-HERE.txt`, `Prepare-Model.cmd`, and the active Control runtime into `release\`:
 
 ```powershell
 .\scripts\package-release.ps1
 # Repackage without rebuilding:
 .\scripts\package-release.ps1 -SkipBuild
 # Use a specific local runtime:
-.\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\cli\components\control'
+.\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\components\control'
 ```
 
-Packaging copies only the Control runtime itself and never `config\`, `cli\install`, `cli\models`, `cli\profiles`, logs, or credentials. The runtime can still be upgraded later through the in-app updater.
+Packaging copies only the Control runtime itself and never `config\`, `models\`, `components\`, `cli\install`, `cli\profiles`, logs, or credentials. The runtime can still be upgraded later through the in-app updater.
 
 ## Data and configuration
 
-Release builds use `config\` and `cli\` alongside the executable. Standard Cargo development builds in `target\debug` use `config\` and `cli\` at the project root. The legacy `cli\manager\` directory is copied into `config\` on first launch and left in place.
+Release builds use `config\`, `models\`, `components\`, and `cli\` alongside the executable. Standard Cargo development builds in `target\debug` use the same directories at the project root. The legacy `cli\manager\` directory is copied into `config\` on first launch; legacy `cli\models` and `cli\components` are merged into the program root without overwriting existing files.
 
 | Directory | Contents |
 | --- | --- |
 | `config` | App settings, model profiles, CLI settings, and generated run configurations |
+| `models` | Newly downloaded models |
+| `components` | CLI runtime and engine components |
 | `cli\install` | Strata model run configurations |
-| `cli\components` | CLI runtime and engine components |
-| `cli\models` | Newly downloaded models |
 | `cli\profiles`, `cli\presets` | CLI profiles and presets |
 | `cli\runtime` | Service readiness files |
 | `cli\state`, `cli\roaming` | Local CLI state, logs, and connection settings |

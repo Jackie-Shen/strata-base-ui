@@ -197,7 +197,7 @@ strings! {
     bind_installed_model: "启动前需要绑定已安装的模型及量化。" / "Select an installed model and quantization before starting.",
     download_needed: "该模型尚未下载：点击「下载」获取模型与预测草稿。" / "This model is not downloaded yet. Click Download to fetch the model and drafter.",
     download_unavailable: "该模型不在 Strata 模型目录中，无法自动下载。" / "This model is not in the Strata catalog and cannot be downloaded automatically.",
-    catalog_unavailable: "模型目录未加载：未找到 Strata 运行时，或 cli/components 不完整。补齐运行时后重启应用。" / "Model catalog not loaded: the Strata runtime was not found, or cli/components is incomplete. Restore it and restart the app.",
+    catalog_unavailable: "模型目录未加载：未找到 Strata 运行时，或 components 不完整。补齐运行时后重启应用。" / "Model catalog not loaded: the Strata runtime was not found, or components is incomplete. Restore it and restart the app.",
     download_title: "下载模型" / "Download model",
     download_running: "正在下载…" / "Downloading…",
     download_done: "下载完成，可以启动服务。" / "Download complete. You can start the service.",

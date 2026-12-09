@@ -2,7 +2,7 @@
 #
 #   .\scripts\package-release.ps1
 #   .\scripts\package-release.ps1 -Version 0.1.0 -SkipBuild
-#   .\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\cli\components\control'
+#   .\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\components\control'
 #
 # 产物：release\Strata-Base-UI-<版本>-windows-x64-portable.zip
 #
@@ -29,7 +29,16 @@ if (-not $Root) {
 if (-not $OutputDir) {
     $OutputDir = Join-Path $repoRoot 'release'
 }
-$controlDir = Join-Path $Root 'components\control'
+$appRoot = if ((Split-Path -Leaf $Root) -ieq 'cli') { Split-Path -Parent $Root } else { $Root }
+$componentRoot = Join-Path $appRoot 'components'
+# 兼容旧布局：运行时此前放在 cli\components；打包时仍然复制到新版 components\control。
+if (-not (Test-Path (Join-Path $componentRoot 'control'))) {
+    $legacyComponents = Join-Path $Root 'components'
+    if (Test-Path (Join-Path $legacyComponents 'control')) {
+        $componentRoot = $legacyComponents
+    }
+}
+$controlDir = Join-Path $componentRoot 'control'
 
 function Write-Step([string]$Text) {
     Write-Host "==> $Text" -ForegroundColor Cyan
@@ -90,11 +99,14 @@ if (-not $Version) {
 $runtime = Get-ActiveRuntime $controlDir
 if ($RuntimeSource) {
     Write-Step '从指定目录安装运行时'
-    & (Join-Path $PSScriptRoot 'fetch-runtime.ps1') -Source $RuntimeSource -Root $Root -Force
+    # 指定来源时统一装到程序根的 components，避免沿用旧 cli\components。
+    $componentRoot = Join-Path $appRoot 'components'
+    $controlDir = Join-Path $componentRoot 'control'
+    & (Join-Path $PSScriptRoot 'fetch-runtime.ps1') -Source $RuntimeSource -Root $appRoot -Force
     $runtime = Get-ActiveRuntime $controlDir
 } elseif (-not $runtime -and -not $SkipRuntimeDownload) {
     Write-Step '包内没有运行时，下载最新 Control'
-    & (Join-Path $PSScriptRoot 'fetch-runtime.ps1') -Root $Root
+    & (Join-Path $PSScriptRoot 'fetch-runtime.ps1') -Root $appRoot
     $runtime = Get-ActiveRuntime $controlDir
 }
 if (-not $runtime) {
@@ -134,12 +146,13 @@ foreach ($dir in @($stage, $zipRoot)) {
 }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'config') | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $stage 'cli\components\control') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $stage 'models') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $stage 'components\control') | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'strata-base-ui.exe')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $stage 'LICENSE')
 
-$destControl = Join-Path $stage 'cli\components\control'
+$destControl = Join-Path $stage 'components\control'
 Copy-Item -LiteralPath (Join-Path $controlDir 'active.json') -Destination (Join-Path $destControl 'active.json')
 $destRuntime = Join-Path $destControl $runtime.Folder
 $robocopyArgs = @(
@@ -158,11 +171,11 @@ $startHere = @(
     '',
     '1. 将整个 ZIP 解压到可写目录，双击 strata-base-ui.exe。',
     '2. 首次使用可双击 Prepare-Model.cmd，按提示准备适合本机的模型（需要联网和足够的磁盘空间）。准备完成后重启应用，在模型库选择已准备的模型，保存配置并启动服务。也可把已有的 Strata 运行配置复制到 cli/install，原模型文件需保持可访问。',
-    '3. 已内置 Strata CLI 与 Python，模型和推理引擎按需下载。应用配置写入 config/ 目录，模型和运行数据写入 cli/ 目录。',
+    '3. 已内置 Strata CLI 与 Python，模型和推理引擎按需下载。应用配置写入 config/，模型写入 models/，运行时组件写入 components/，其余运行数据写入 cli/。',
     '',
     '1. Extract the entire ZIP to a writable directory and double-click strata-base-ui.exe.',
     '2. To prepare your first model, run Prepare-Model.cmd and follow its prompts. This requires internet access and sufficient free disk space. Restart the app, select the prepared model in the model library, save the profile, and start the service. You can also copy existing Strata run configurations to cli/install if their model files are still accessible.',
-    '3. The CLI and Python are included. Models and inference engines are downloaded as needed. App settings live in config/; models and runtime data live in cli/.',
+    '3. The CLI and Python are included. Models and inference engines are downloaded as needed. App settings live in config/; models in models/; runtime components in components/; other runtime data in cli/.',
     '',
     "Strata Control $($runtime.Version): https://github.com/Niko1221/Strata/releases",
     'License: see LICENSE and the third-party notices included with Control.'
@@ -179,10 +192,12 @@ $prepareModel = @(
     'setlocal',
     'set "ROOT=%~dp0cli"',
     'set "CONFIG=%~dp0config"',
-    "set `"CONTROL=%ROOT%\components\control\$($runtime.Folder)`"",
+    'set "MODELS=%~dp0models"',
+    'set "COMPONENTS=%~dp0components"',
+    "set `"CONTROL=%COMPONENTS%\control\$($runtime.Folder)`"",
     'if not exist "%CONTROL%\python\python.exe" (',
     '  set "CONTROL="',
-    '  for /d %%D in ("%ROOT%\components\control\*") do if exist "%%~fD\python\python.exe" if exist "%%~fD\setup.py" set "CONTROL=%%~fD"',
+    '  for /d %%D in ("%COMPONENTS%\control\*") do if exist "%%~fD\python\python.exe" if exist "%%~fD\setup.py" set "CONTROL=%%~fD"',
     ')',
     'if not defined CONTROL (',
     '  echo Strata Control was not found. Extract the entire portable ZIP.',
@@ -196,9 +211,9 @@ $prepareModel = @(
     'set "STRATA_API_KEY="',
     'set "STRATA_CONTROL_INSTALL=1"',
     'set "STRATA_DATA_DIR=%ROOT%"',
-    'set "STRATA_MODELS_DIR=%ROOT%\models"',
+    'set "STRATA_MODELS_DIR=%MODELS%"',
     'set "STRATA_INSTALL_DIR=%ROOT%\install"',
-    'set "STRATA_COMPONENTS_DIR=%ROOT%\components"',
+    'set "STRATA_COMPONENTS_DIR=%COMPONENTS%"',
     'set "STRATA_PROFILE_DIR=%ROOT%\profiles"',
     'set "STRATA_PRESET_DIR=%ROOT%\presets"',
     'set "STRATA_RUNTIME_DIR=%ROOT%\runtime"',
@@ -206,9 +221,11 @@ $prepareModel = @(
     'set "LOCALAPPDATA=%ROOT%\state"',
     'set "APPDATA=%ROOT%\roaming"',
     'if not exist "%CONFIG%" mkdir "%CONFIG%"',
-    'for %%D in (install models presets profiles runtime state roaming) do if not exist "%ROOT%\%%D" mkdir "%ROOT%\%%D"',
+    'if not exist "%MODELS%" mkdir "%MODELS%"',
+    'if not exist "%COMPONENTS%" mkdir "%COMPONENTS%"',
+    'for %%D in (install presets profiles runtime state roaming) do if not exist "%ROOT%\%%D" mkdir "%ROOT%\%%D"',
     'pushd "%CONTROL%" || exit /b 1',
-    '"%CONTROL%\python\python.exe" "%CONTROL%\setup.py" --setup --no-start --data-dir "%ROOT%" --models-dir "%STRATA_MODELS_DIR%" %*',
+    '"%CONTROL%\python\python.exe" "%CONTROL%\setup.py" --setup --no-start --data-dir "%ROOT%" --models-dir "%MODELS%" %*',
     'set "RESULT=%ERRORLEVEL%"',
     'popd',
     'if "%~1"=="" pause',
@@ -240,10 +257,10 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 # 打包后检查关键文件，避免发布一个缺少运行时的包。
 $required = @(
     "$packageName/strata-base-ui.exe",
-    "$packageName/cli/components/control/active.json",
-    "$packageName/cli/components/control/$($runtime.Folder)/strata.py",
-    "$packageName/cli/components/control/$($runtime.Folder)/setup.py",
-    "$packageName/cli/components/control/$($runtime.Folder)/python/python.exe"
+    "$packageName/components/control/active.json",
+    "$packageName/components/control/$($runtime.Folder)/strata.py",
+    "$packageName/components/control/$($runtime.Folder)/setup.py",
+    "$packageName/components/control/$($runtime.Folder)/python/python.exe"
 )
 $zip = [System.IO.Compression.ZipFile]::OpenRead($output)
 try {

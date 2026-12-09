@@ -37,7 +37,7 @@ fn directories(app: &App) -> Element<'_, Message> {
         lang.model_directory(),
         components::directory_control(
             &lang,
-            r"cli\models",
+            r"models",
             &app.settings.model_dir,
             Message::ModelDir,
             PathTarget::ModelDir,
@@ -49,7 +49,7 @@ fn directories(app: &App) -> Element<'_, Message> {
         lang.engine_directory(),
         components::directory_control(
             &lang,
-            r"cli\components",
+            r"components",
             &app.settings.engine_dir,
             Message::EngineDir,
             PathTarget::EngineDir,

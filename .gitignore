@@ -21,10 +21,13 @@ rustc-ice-*.txt
 # Not part of this repo: no upstream git metadata, nothing here is tracked.
 /Strata-main/
 
-# Portable Strata runtime/data root (components, configs, profiles, runtime).
+# Portable Strata runtime/data root (configs, profiles, runtime).
 /cli/
 # App configuration (settings, profiles, generated run configs).
 /config/
+# Downloaded models and engine/runtime components live beside the executable.
+/models/
+/components/
 
 # Local environment, credentials, editor overrides and runtime exports.
 .env

@@ -6,14 +6,7 @@ use crate::model::{Profile, Settings};
 
 pub const CLI_SETTINGS_FILE: &str = "cli-settings.json";
 const PORTABLE_DIRS: &[&str] = &[
-    "models",
-    "components",
-    "install",
-    "presets",
-    "profiles",
-    "runtime",
-    "state",
-    "roaming",
+    "install", "presets", "profiles", "runtime", "state", "roaming",
 ];
 
 /// 应用配置目录：`<程序目录>\config`（开发时即项目根目录的 `config`）。
@@ -166,6 +159,37 @@ pub fn save_settings(settings: &Settings) {
     }
 }
 
+/// 旧版把模型和引擎放在 `cli\models`、`cli\components`；升级后首次启动移动到程序根。
+/// 目标已存在时逐项合并，不覆盖新目录里已有的内容；跨卷/占用导致移动失败也不阻断启动。
+fn migrate_legacy_assets(portable_root: &Path) {
+    let install_root = crate::model::install_root_for(portable_root);
+    for name in ["models", "components"] {
+        let legacy = portable_root.join(name);
+        let target = install_root.join(name);
+        if legacy == target || !legacy.is_dir() {
+            continue;
+        }
+        if !target.exists() && std::fs::rename(&legacy, &target).is_ok() {
+            continue;
+        }
+        // 新包通常已经建好空的 models/components；逐项搬入，跳过同名项。
+        if let Ok(entries) = std::fs::read_dir(&legacy) {
+            for entry in entries.flatten() {
+                let dest = target.join(entry.file_name());
+                if !dest.exists() {
+                    let _ = std::fs::rename(entry.path(), &dest);
+                }
+            }
+        }
+        if std::fs::read_dir(&legacy)
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(false)
+        {
+            let _ = std::fs::remove_dir(&legacy);
+        }
+    }
+}
+
 pub fn prepare_cli_asset_paths(
     root: &Path,
     config_dir: &Path,
@@ -188,6 +212,8 @@ pub fn prepare_cli_asset_paths(
 
     let cli_settings_path = config_dir.join(CLI_SETTINGS_FILE);
     let data_dir = root.to_string_lossy();
+    let install_root = crate::model::install_root_for(root);
+    migrate_legacy_assets(root);
     let existing = read_object(&cli_settings_path)?;
     let migrating_legacy = existing.is_none();
     let mut cli_settings = match existing {
@@ -200,7 +226,7 @@ pub fn prepare_cli_asset_paths(
         .filter(|dir| !dir.trim().is_empty());
     let mut migrated = settings.clone();
     // 旧 CLI（应用模式之前）可能把 data_dir 指到外部模型目录。应用设置里的模型目录
-    // 为空时沿用它，避免用户已有的模型被重新下载到 cli\models。
+    // 为空时沿用它，避免用户已有的模型被重新下载到新的默认 models 目录。
     let mut external_stores: Vec<PathBuf> = Vec::new();
     if let Some(old) = old_data_dir {
         external_stores.push(PathBuf::from(old));
@@ -233,7 +259,7 @@ pub fn prepare_cli_asset_paths(
                 || !models.is_dir()
                 || crate::service::same_source(
                     &models.to_string_lossy(),
-                    &root.join("models").to_string_lossy(),
+                    &install_root.join("models").to_string_lossy(),
                 )
             {
                 continue;
@@ -255,8 +281,9 @@ pub fn prepare_cli_asset_paths(
             || (migrating_legacy && crate::service::same_source(&settings.model_dir, old))
         {
             // 只有旧目录确实是便携包自己的 cli，或还在迁移旧设置时才清空；
-            // 用户显式指定的外部模型目录必须保留。
-            if old_is_package || migrating_legacy {
+            // 用户显式指定的外部模型目录必须保留。old_is_current 覆盖旧版「恢复默认」
+            // 写死 cli\models 的情况，该目录已经移动到新的 models。
+            if old_is_package || old_is_current || migrating_legacy {
                 migrated.model_dir.clear();
             }
         }
@@ -290,6 +317,9 @@ pub fn prepare_cli_asset_paths(
     }
     for dir in PORTABLE_DIRS {
         std::fs::create_dir_all(root.join(dir))?;
+    }
+    for dir in ["models", "components"] {
+        std::fs::create_dir_all(install_root.join(dir))?;
     }
     Ok(())
 }
@@ -413,6 +443,17 @@ mod tests {
         assert!(root.join("models").is_dir());
         assert!(root.join("components").is_dir());
 
+        // 旧版点过「恢复默认」会把 cli\models、cli\components 写死；新默认在程序根，也要清掉。
+        let install_root = crate::model::install_root_for(&root);
+        settings.model_dir = install_root.join("models").to_string_lossy().into_owned();
+        settings.engine_dir = install_root
+            .join("components")
+            .to_string_lossy()
+            .into_owned();
+        super::prepare_cli_asset_paths(&root, &config, &mut settings).unwrap();
+        assert!(settings.model_dir.is_empty());
+        assert!(settings.engine_dir.is_empty());
+
         // A relocated package can already have a CLI settings file and old absolute defaults.
         let mut cli_settings = cli_settings;
         cli_settings["data_dir"] = serde_json::json!(r"D:\example-package\cli");
@@ -430,6 +471,8 @@ mod tests {
         for dir in super::PORTABLE_DIRS {
             std::fs::remove_dir(root.join(dir)).unwrap();
         }
+        std::fs::remove_dir(root.join("models")).unwrap();
+        std::fs::remove_dir(root.join("components")).unwrap();
         std::fs::remove_dir(root).unwrap();
     }
 
@@ -465,6 +508,46 @@ mod tests {
         assert_eq!(
             std::path::Path::new(&settings.model_dir),
             external.join("models")
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn legacy_cli_assets_move_to_program_root() {
+        let base =
+            std::env::temp_dir().join(format!("strata-legacy-assets-{}", std::process::id()));
+        let root = base.join("package").join("cli");
+        std::fs::create_dir_all(root.join("models").join("demo")).unwrap();
+        std::fs::create_dir_all(root.join("components").join("control").join("0.1.78")).unwrap();
+        std::fs::create_dir_all(root.join("components").join("shapes").join("q4_lite")).unwrap();
+        // 新包已经建好空的 models/components：旧目录要逐项合并进来，而不是整目录跳过。
+        let install = base.join("package");
+        std::fs::create_dir_all(install.join("models")).unwrap();
+        std::fs::write(install.join("models").join("keep.txt"), b"keep").unwrap();
+        std::fs::create_dir_all(install.join("components").join("control").join("0.1.78")).unwrap();
+
+        let config = base.join("package").join("config");
+        let mut settings = super::Settings::defaults();
+        super::prepare_cli_asset_paths(&root, &config, &mut settings).unwrap();
+
+        assert!(!root.join("models").exists());
+        assert!(!root.join("components").join("shapes").exists());
+        assert!(install.join("models").join("demo").is_dir());
+        assert!(install.join("models").join("keep.txt").is_file());
+        assert!(
+            install
+                .join("components")
+                .join("control")
+                .join("0.1.78")
+                .is_dir()
+        );
+        assert!(
+            install
+                .join("components")
+                .join("shapes")
+                .join("q4_lite")
+                .is_dir()
         );
 
         let _ = std::fs::remove_dir_all(&base);

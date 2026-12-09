@@ -49,7 +49,7 @@ fn directory_panel(app: &App) -> Element<'_, Message> {
 
     let controls = components::directory_control(
         &lang,
-        r"cli\components",
+        r"components",
         &app.settings.engine_dir,
         Message::EngineDir,
         PathTarget::EngineDir,

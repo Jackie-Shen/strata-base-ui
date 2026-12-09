@@ -2836,8 +2836,7 @@ impl App {
             }
             Message::RestoreModelDir => {
                 // 显式写回便携默认目录；留空会在下次启动时又被旧 CLI 目录自动接管。
-                self.settings.model_dir = crate::model::default_portable_root()
-                    .join("models")
+                self.settings.model_dir = crate::model::default_models_root()
                     .to_string_lossy()
                     .into_owned();
                 self.settings_dirty = true;
@@ -2925,9 +2924,8 @@ impl App {
                     return Task::none();
                 };
                 let mut options = self.long_options();
-                // 更新/下载的 Strata 运行时统一装到程序目录下的 cli\components。
-                let dir = crate::model::default_portable_root()
-                    .join("components")
+                // 更新/下载的 Strata 运行时统一装到程序目录下的 components。
+                let dir = crate::model::default_components_root()
                     .to_string_lossy()
                     .into_owned();
                 options.components_dir = Some(dir.clone());

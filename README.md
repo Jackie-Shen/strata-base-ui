@@ -16,7 +16,7 @@ cargo build --release --locked
 
 ### 配置 Strata 运行时
 
-从 [Strata 官方发布](https://github.com/Niko1221/Strata/releases) 获取 Windows 版 CLI。开发时可让脚本自动把最新的 Control 包放进 `cli\components\control\`：
+从 [Strata 官方发布](https://github.com/Niko1221/Strata/releases) 获取 Windows 版 CLI。开发时可让脚本自动把最新的 Control 包放进 `components\control\`：
 
 ```powershell
 .\scripts\fetch-runtime.ps1
@@ -25,12 +25,12 @@ cargo build --release --locked
 也可以复用本机已安装的运行时，跳过下载：
 
 ```powershell
-.\scripts\fetch-runtime.ps1 -Source 'D:\path\to\cli\components\control'
+.\scripts\fetch-runtime.ps1 -Source 'D:\path\to\components\control'
 ```
 
 运行时接入方式仍有两种：
 
-- **使用包内运行时。** 将独立 `strata.exe` 放到 `cli\strata.exe`；如果使用带嵌入式 Python 的 Control 包，则将完整版本目录放到 `cli\components\control\<版本>\`，保留其中的 `strata.py`、`python\python.exe` 和配套文件。`fetch-runtime.ps1` 会自动完成这一步并写入 `active.json`。
+- **使用包内运行时。** 将独立 `strata.exe` 放到 `cli\strata.exe`；如果使用带嵌入式 Python 的 Control 包，则将完整版本目录放到 `components\control\<版本>\`，保留其中的 `strata.py`、`python\python.exe` 和配套文件。`fetch-runtime.ps1` 会自动完成这一步并写入 `active.json`。
 - **显式指定已安装的 CLI。** 在启动 UI 的同一个 PowerShell 窗口把 `STRATA_CLI` 设为可信 `strata.exe` 或 Control 包内 `bin\strata.cmd` 的绝对路径。`.cmd` 入口需要同一 Control 包中的 Python 和 `strata.py`。例如：
 
   ```powershell
@@ -42,28 +42,28 @@ cargo build --release --locked
 
 ### 打包绿色版
 
-`package-release.ps1` 会先确认 `cli\components\control` 中有可用的运行时（没有就下载最新版），构建 release，再把可执行文件、许可证、`START-HERE.txt`、`Prepare-Model.cmd` 和当前 Control 运行时打进 `release\`：
+`package-release.ps1` 会先确认 `components\control` 中有可用的运行时（没有就下载最新版），构建 release，再把可执行文件、许可证、`START-HERE.txt`、`Prepare-Model.cmd` 和当前 Control 运行时打进 `release\`：
 
 ```powershell
 .\scripts\package-release.ps1
 # 只重新打包，不重新构建：
 .\scripts\package-release.ps1 -SkipBuild
 # 使用指定的本地运行时：
-.\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\cli\components\control'
+.\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\components\control'
 ```
 
-打包只复制 Control 运行时本身，不会带上 `config\`、`cli\install`、`cli\models`、`cli\profiles`、日志或凭据。运行时之后仍可通过应用内的更新功能升级。
+打包只复制 Control 运行时本身，不会带上 `config\`、`models\`、`components\`、`cli\install`、`cli\profiles`、日志或凭据。运行时之后仍可通过应用内的更新功能升级。
 
 ## 数据和配置
 
-发布版使用可执行文件旁的 `config\` 和 `cli\`。使用标准 Cargo `target\debug` 目录开发时，使用项目根目录的 `config\` 和 `cli\`。旧版本的 `cli\manager\` 会在首次启动时自动复制到 `config\`，旧目录保留不删。
+发布版使用可执行文件旁的 `config\`、`models\`、`components\` 和 `cli\`。使用标准 Cargo `target\debug` 目录开发时使用项目根目录下的同名目录。旧版本的 `cli\manager\` 会在首次启动时自动复制到 `config\`；旧的 `cli\models`、`cli\components` 会合并到程序根目录，不覆盖已有文件。
 
 | 目录 | 内容 |
 | --- | --- |
 | `config` | 应用设置、模型运行档案、CLI 设置和生成的运行配置 |
+| `models` | 新下载的模型 |
+| `components` | CLI 运行时和引擎组件 |
 | `cli\install` | Strata 模型运行配置 |
-| `cli\components` | CLI 运行时和引擎组件 |
-| `cli\models` | 新下载的模型 |
 | `cli\profiles`、`cli\presets` | CLI profiles 和预设 |
 | `cli\runtime` | 运行实例的就绪文件 |
 | `cli\state`、`cli\roaming` | CLI 的本地状态、日志和连接设置 |

@@ -90,9 +90,16 @@ pub fn discover(root: &Path) -> Option<Candidate> {
             }
         }
     }
-    candidates_from_store(&root.join("components"))
+    let install_root = crate::model::install_root_for(root);
+    // 新版把运行时放在 <程序根>\components；旧版在 <程序根>\cli\components，继续兼容。
+    candidates_from_store(&install_root.join("components"))
         .into_iter()
         .next()
+        .or_else(|| {
+            candidates_from_store(&root.join("components"))
+                .into_iter()
+                .next()
+        })
         .or_else(|| candidate_from_path(&root.join("bin").join("strata.cmd")))
         .or_else(|| candidate_from_path(&root.join("strata.exe")))
 }
@@ -200,8 +207,11 @@ impl Cli {
         command.env_remove("PYTHONPATH");
         let root = crate::model::default_portable_root();
         command.env("STRATA_DATA_DIR", &root);
-        command.env("STRATA_COMPONENTS_DIR", root.join("components"));
-        command.env("STRATA_MODELS_DIR", root.join("models"));
+        command.env(
+            "STRATA_COMPONENTS_DIR",
+            crate::model::default_components_root(),
+        );
+        command.env("STRATA_MODELS_DIR", crate::model::default_models_root());
         command.env("STRATA_INSTALL_DIR", root.join("install"));
         command.env("STRATA_PROFILE_DIR", root.join("profiles"));
         command.env("STRATA_RUNTIME_DIR", root.join("runtime"));
