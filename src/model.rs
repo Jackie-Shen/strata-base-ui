@@ -160,6 +160,9 @@ pub struct Profile {
     pub parallel: String,
     pub aliases: String,
     pub drafting: Drafting,
+    /// 是否启用图片输入；开启时下载安装器会同时获取图片编码器（mmproj）。
+    #[serde(default = "default_images")]
+    pub images: bool,
     pub scope: Scope,
     pub port: String,
     #[serde(skip)]
@@ -203,6 +206,7 @@ impl Profile {
             parallel: "4".to_owned(),
             aliases: String::new(),
             drafting: Drafting::Auto,
+            images: true,
             scope,
             port: port.to_owned(),
             api_key: String::new(),
@@ -249,6 +253,10 @@ impl Profile {
         }
         self.model.to_lowercase().replace(' ', "-")
     }
+}
+
+fn default_images() -> bool {
+    true
 }
 
 pub fn format_context(k: u32) -> String {
@@ -730,6 +738,7 @@ pub struct DiscoveredModel {
     pub aliases: String,
     pub api_key: String,
     pub drafting: Drafting,
+    pub images: bool,
     pub model_id: String,
     pub engine_component: String,
 }
@@ -752,6 +761,8 @@ pub struct CatalogSize {
     pub family: String,
     /// 上游 `setup.py --model` 的原始量化/构建名（不含展示用的版本前缀）。
     pub model: String,
+    /// 该量化是否支持图片输入；不支持时界面不应提供开启选项。
+    pub images: bool,
 }
 
 /// 模型下拉项：`id` 用于回查清单，`label` 是去掉量化后缀的展示名。

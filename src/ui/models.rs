@@ -3,7 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use iced::widget::{
-    Space, button, column, container, keyed_column, pick_list, row, scrollable, text, text_input,
+    Space, button, checkbox, column, container, keyed_column, pick_list, row, scrollable, text,
+    text_input,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -550,6 +551,31 @@ fn model_section(app: &App) -> Element<'_, Message> {
                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
         );
     }
+
+    let images_supported = app
+        .selected_catalog_size()
+        .map(|size| size.images)
+        .unwrap_or(true);
+    content = content.push(
+        row![
+            checkbox(profile.images && images_supported)
+                .label(lang.images())
+                .on_toggle_maybe(images_supported.then_some(Message::EditorImages))
+                .size(15.0)
+                .style(theme::checkbox_style)
+        ]
+        .align_y(Alignment::Center),
+    );
+    content = content.push(
+        text(if images_supported {
+            lang.images_hint()
+        } else {
+            lang.images_unsupported()
+        })
+        .size(10.5)
+        .color(theme::SOFT)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+    );
 
     content.into()
 }

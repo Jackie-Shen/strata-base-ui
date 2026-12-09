@@ -94,6 +94,7 @@ pub enum Message {
     EditorParallel(String),
     EditorAliases(String),
     EditorDrafting(Drafting),
+    EditorImages(bool),
     EditorScope(Scope),
     EditorPort(String),
     EditorApiKey(String),
@@ -387,6 +388,7 @@ fn apply_discovered(profile: &mut Profile, model: &DiscoveredModel) {
     profile.api_key = model.api_key.clone();
     profile.key_dirty = true;
     profile.drafting = model.drafting;
+    profile.images = model.images;
     profile.missing = false;
     profile.engine_component = model.engine_component.clone();
 }
@@ -899,6 +901,12 @@ impl App {
         }
         let profile_id = self.selected_profile().id;
         let drafting = self.selected_profile().drafting;
+        // 图片组件只在当前量化支持、且配置开启时随模型一起下载。
+        let images = self.selected_profile().images
+            && self
+                .selected_catalog_size()
+                .map(|size| size.images)
+                .unwrap_or(true);
         let title = format!("{} · {}", target.title, target.quant);
         self.log(
             LogLevel::Info,
@@ -928,7 +936,7 @@ impl App {
         let options = self.long_options();
         let draft_stage = self.lang().download_stage_draft().to_owned();
         Task::run(
-            download_stream(cli, options, target, drafting, draft_stage, control),
+            download_stream(cli, options, target, drafting, images, draft_stage, control),
             move |event| Message::DownloadProgress(seq, event),
         )
     }
@@ -1070,6 +1078,9 @@ impl App {
             profile.model = family.title.clone();
             profile.quant = size.label.clone();
             profile.model_id = size.id.clone();
+            if !size.images {
+                profile.images = false;
+            }
         } else {
             let profile = self.selected_profile_mut();
             profile.model = family.title.clone();
@@ -1079,6 +1090,9 @@ impl App {
             profile.local_path = None;
             profile.missing = false;
             profile.aliases.clear();
+            if !size.images {
+                profile.images = false;
+            }
         }
     }
 
@@ -1333,6 +1347,7 @@ impl App {
                 }
                 profile.model = service::model_display_name(&model.name);
                 profile.quant = service::quant_for_name(&model.name);
+                profile.images = model.images;
                 profile.model_id = if model.model_id.is_empty() {
                     model.id.clone()
                 } else {
@@ -2711,6 +2726,11 @@ impl App {
                 self.touch();
                 Task::none()
             }
+            Message::EditorImages(value) => {
+                self.selected_profile_mut().images = value;
+                self.touch();
+                Task::none()
+            }
             Message::EditorScope(value) => {
                 self.selected_profile_mut().scope = value;
                 self.touch();
@@ -3687,6 +3707,7 @@ fn download_stream(
     options: RunOptions,
     target: DownloadTarget,
     drafting: Drafting,
+    images: bool,
     draft_stage: String,
     control: Arc<DownloadControl>,
 ) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
@@ -3700,7 +3721,7 @@ fn download_stream(
         .map(|dir| std::path::Path::new(dir).join(".updates").join("partial"));
     tokio::spawn(async move {
         let (ok, mut message) = run_installer_jsonl(
-            cli.install(&target.family, &target.model, &options),
+            cli.install(&target.family, &target.model, images, &options),
             &tx,
             &control,
             parts_dir.clone(),

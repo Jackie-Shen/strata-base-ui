@@ -661,11 +661,18 @@ impl Cli {
         self.json(&args, options).await
     }
 
-    /// 显式安装器的下载命令：模型文件与 MTP 预测草稿，`--output jsonl` 逐行回报进度。
+    /// 显式安装器的下载命令：模型文件、按需的图片编码器（`images`）与预测草稿，
+    /// `--output jsonl` 逐行回报进度。
     ///
     /// 有 `setup.py` 时直接运行它（`strata install` 只是转发）：这样运行配置仍写入
     /// `STRATA_INSTALL_DIR`，同时不受部分打包布局里 `install` 目录没有安装器的影响。
-    pub fn install(&self, family: &str, model: &str, options: &RunOptions) -> Command {
+    pub fn install(
+        &self,
+        family: &str,
+        model: &str,
+        images: bool,
+        options: &RunOptions,
+    ) -> Command {
         let setup = self.root.join("setup.py");
         let mut command = if self.script.is_some() && setup.is_file() {
             let mut command = self.interpreter_command(options);
@@ -688,6 +695,8 @@ impl Cli {
             family,
             "--model",
             model,
+            "--vision",
+            if images { "yes" } else { "no" },
             "--no-start",
             "--yes",
             "--output",

@@ -28,6 +28,7 @@ const RESERVED_ARGS: &[&str] = &[
     "--model",
     "--model-path",
     "--alias",
+    "--vision",
     "--mmproj",
     "--draft",
     "--draft-model",
@@ -163,6 +164,7 @@ pub fn discovered_models(value: &Value) -> Vec<DiscoveredModel> {
             aliases: config_aliases(&config),
             api_key: config_string(&config, "api_key"),
             drafting: config_drafting(&config),
+            images: config_images(&config),
             model_id: config_string(&config, "model_name"),
             engine_component: config_engine_component(&config),
         });
@@ -263,6 +265,11 @@ pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
                         .unwrap_or(false),
                     family: key.clone(),
                     model,
+                    images: size
+                        .get("images")
+                        .or_else(|| family.get("images"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
                 });
             }
         }
@@ -327,6 +334,7 @@ pub fn profiles_from_models<'a>(
                 parallel: "4".to_owned(),
                 aliases: model.aliases.clone(),
                 drafting: model.drafting,
+                images: model.images,
                 scope: Scope::Local,
                 port: (8080 + index as u16).to_string(),
                 api_key: model.api_key.clone(),
@@ -507,6 +515,7 @@ pub fn write_run_config(profile: &Profile) -> Result<PathBuf, String> {
     };
     let mut config =
         read_config(Path::new(source)).ok_or_else(|| format!("无法读取模型运行配置：{source}"))?;
+    let has_vision = has_vision_section(&config);
     let Some(object) = config.as_object_mut() else {
         return Err("模型运行配置不是 JSON 对象".to_owned());
     };
@@ -543,6 +552,12 @@ pub fn write_run_config(profile: &Profile) -> Result<PathBuf, String> {
         Drafting::Off => {
             object.insert("drafting".to_owned(), Value::from("off"));
         }
+    }
+
+    // 与上游桌面端同一开关：关闭时服务端不会启动图片编码器，也不会带 --vision。
+    // vision 段与历史参数保留，重新开启时无需再次下载；纯文本配置不写这个键。
+    if has_vision {
+        object.insert("ui_vision_enabled".to_owned(), Value::Bool(profile.images));
     }
 
     object.insert("ui_context_chosen".to_owned(), Value::Bool(true));
@@ -656,6 +671,25 @@ fn config_aliases(config: &Value) -> String {
                 .join(", ")
         })
         .unwrap_or_default()
+}
+
+/// 运行配置是否写入了图片编码器（vision 段或 --vision / --vision-shard 参数）。
+fn has_vision_section(config: &Value) -> bool {
+    if config.get("vision").is_some_and(|value| !value.is_null()) {
+        return true;
+    }
+    config
+        .get("args")
+        .and_then(Value::as_array)
+        .is_some_and(|args| {
+            args.iter()
+                .any(|arg| matches!(arg.as_str(), Some("--vision" | "--vision-shard")))
+        })
+}
+
+/// 运行配置当前是否启用了图片输入：显式关闭优先，其次看是否写入了图片编码器。
+fn config_images(config: &Value) -> bool {
+    config.get("ui_vision_enabled") != Some(&Value::Bool(false)) && has_vision_section(config)
 }
 
 fn config_drafting(config: &Value) -> Drafting {
@@ -933,6 +967,7 @@ pub fn blank_profile(index: u64) -> Profile {
         parallel: "4".to_owned(),
         aliases: String::new(),
         drafting: Drafting::Auto,
+        images: true,
         scope: Scope::Local,
         port: (8080 + index as u16).to_string(),
         api_key: String::new(),
@@ -994,7 +1029,7 @@ mod tests {
                     {"id": "hy4-flash-sq-64", "model": "SQ-64", "installed": false}
                 ]},
                 {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [
-                    {"id": "qwen4-35b-a3b-ud-q4_k_xl", "model": "UD-Q4_K_XL", "installed": true}
+                    {"id": "qwen4-35b-a3b-ud-q4_k_xl", "model": "UD-Q4_K_XL", "installed": true, "images": false}
                 ]}
             ]
         });
@@ -1009,6 +1044,29 @@ mod tests {
         assert_eq!(families[1].sizes[2].label, "Ornith · Q4_K_M");
         assert_eq!(families[2].title, "Tencent Hy4-Flash");
         assert_eq!(families[3].title, "Qwen Qwen4-35B-A3B");
+        // 目录没写 images 时按支持图片处理；写了 false 的量化要如实反映。
+        assert!(families[0].sizes[0].images);
+        assert!(!families[3].sizes[0].images);
+    }
+
+    #[test]
+    fn images_follow_the_run_config() {
+        assert!(config_images(&serde_json::json!({
+            "vision": {"mmproj": "mmproj.gguf"}
+        })));
+        assert!(config_images(&serde_json::json!({
+            "args": ["--vision", "vision.strata"]
+        })));
+        assert!(!config_images(&serde_json::json!({
+            "vision": {"mmproj": "mmproj.gguf"},
+            "ui_vision_enabled": false
+        })));
+        assert!(!config_images(&serde_json::json!({
+            "args": ["--max-context", "32768"]
+        })));
+        assert!(!has_vision_section(&serde_json::json!({
+            "args": ["--vision-reader", "gpu"]
+        })));
     }
 
     #[test]
@@ -1040,6 +1098,7 @@ mod tests {
         let source_value = serde_json::json!({
             "model_name": "test-model",
             "api_key": "plaintext-should-not-copy",
+            "vision": {"mmproj": "mmproj.gguf"},
             "args": ["--max-context", "4096", "--keep"]
         });
         std::fs::write(&source, serde_json::to_vec_pretty(&source_value).unwrap()).unwrap();
@@ -1069,6 +1128,7 @@ mod tests {
         );
         assert_eq!(value["aliases"], serde_json::json!(["alpha", "beta"]));
         assert_eq!(value["ui_context_chosen"], serde_json::json!(true));
+        assert_eq!(value["ui_vision_enabled"], serde_json::json!(true));
         let args = value["args"].as_array().unwrap();
         let has_pair = |a: &str, b: &str| {
             args.windows(2)
