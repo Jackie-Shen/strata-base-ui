@@ -349,6 +349,10 @@ pub struct App {
     pub external_probe_in_flight: bool,
     pub last_external_probe: Instant,
     pub tray_active: bool,
+    /// 关闭时补启动托盘的请求进行中，避免连续点关闭重复启动。
+    tray_retry_pending: bool,
+    /// 正在停止服务并退出；期间忽略再次关闭/最小化。
+    quitting: bool,
     pub last_update_check: Option<String>,
     pub engine_busy: bool,
     pub checking_updates: bool,
@@ -504,6 +508,8 @@ impl App {
             external_probe_in_flight: false,
             last_external_probe: Instant::now(),
             tray_active,
+            tray_retry_pending: false,
+            quitting: false,
             last_update_check: None,
             engine_busy: false,
             checking_updates: false,
@@ -3274,6 +3280,10 @@ impl App {
                 // 记下主窗口句柄；点击关闭即视为要结束本次工作，先停掉后台下载，
                 // 再由弹窗决定是缩到托盘还是退出。
                 self.window_id = Some(id);
+                if self.quitting {
+                    // 已经在停止服务退出，别再弹一次确认框。
+                    return Task::none();
+                }
                 if self
                     .download
                     .as_ref()
@@ -3284,9 +3294,10 @@ impl App {
                 // 关闭一定先询问，绝不静默退出。托盘之前没起来时再补启动一次，
                 // 成功后弹窗里才会出现“最小化到托盘”。
                 self.dialog = Some(Dialog::CloseConfirm);
-                if self.tray_active {
+                if self.tray_active || self.tray_retry_pending {
                     Task::none()
                 } else {
+                    self.tray_retry_pending = true;
                     Task::perform(
                         async {
                             tokio::task::spawn_blocking(tray::start)
@@ -3298,6 +3309,7 @@ impl App {
                 }
             }
             Message::TrayStarted(active) => {
+                self.tray_retry_pending = false;
                 self.tray_active = active;
                 if active {
                     self.log(LogLevel::Ok, "system tray ready");
@@ -3307,6 +3319,9 @@ impl App {
                 Task::none()
             }
             Message::MinimizeToTray => {
+                if self.quitting {
+                    return Task::none();
+                }
                 if !self.tray_active {
                     // 没有托盘图标就隐藏窗口会变成“找不回来”的假退出，保持窗口不动。
                     self.toast(self.lang().toast_tray_unavailable());
@@ -3324,8 +3339,13 @@ impl App {
                 }
             }
             Message::RequestQuit => {
+                if self.quitting {
+                    return Task::none();
+                }
+                self.quitting = true;
                 self.dialog = None;
                 self.persist();
+                self.toast(self.lang().toast_quitting());
                 // 退出应用时一并结束下载进程树，避免界面关闭后安装器继续在后台下载。
                 if let Some(control) = &self.download_control {
                     control.stop();

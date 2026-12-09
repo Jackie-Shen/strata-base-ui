@@ -348,6 +348,7 @@ strings! {
 
     toast_copied: "已复制到剪贴板" / "Copied to clipboard",
     toast_tray_unavailable: "系统托盘不可用，无法最小化到托盘" / "System tray unavailable; cannot minimize to tray",
+    toast_quitting: "正在停止服务并退出…" / "Stopping the service and quitting…",
     toast_saved: "配置已保存" / "Profile saved",
     toast_started: "已提交启动请求" / "Start requested",
     toast_stopped: "服务已停止" / "Service stopped",
