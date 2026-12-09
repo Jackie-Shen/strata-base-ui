@@ -585,10 +585,11 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
     let profile = app.selected_profile();
 
     let context_label = profile.context_label();
-    let mut context_options: Vec<String> = [8u32, 16, 32, 64, 128, 200, 256, 512]
-        .iter()
-        .map(|value| format!("{value}K"))
-        .collect();
+    let mut context_options: Vec<String> =
+        context_options_for(app.selected_catalog_size().map(|size| size.family.as_str()))
+            .into_iter()
+            .map(|tokens| format_context(tokens / 1024))
+            .collect();
     if !context_options.contains(&context_label) {
         context_options.push(context_label.clone());
         context_options.sort_by_key(|value| context_from_label(value));
@@ -760,6 +761,21 @@ fn args_section(app: &App) -> Element<'_, Message> {
     ]
     .spacing(8)
     .into()
+}
+
+/// 上游各家族的可选上下文（`strata_cli.launch.catalog.contexts_for` 与
+/// `setup.CONTEXTS`）；目录里查不到的模型用通用列表。
+fn context_options_for(family: Option<&str>) -> Vec<u32> {
+    match family {
+        // Qwen4：原生 1M，官方菜单到 1M（qwen4_fit.CONTEXTS）。
+        Some("qwen4-35b-a3b") => vec![8192, 32768, 65536, 131072, 262144, 524288, 1048576],
+        // Hy4-Flash：.strata 与 GGUF 两套菜单的并集。
+        Some("hy4-flash") => vec![8192, 16384, 32768, 65536, 131072],
+        Some("inkling-2-mini" | "ling-3.2-air") => {
+            vec![8192, 32768, 65536, 131072, 262144]
+        }
+        _ => vec![8192, 32768, 65536, 131072, 204800, 262144, 393216, 524288],
+    }
 }
 
 fn context_from_label(label: &str) -> u32 {

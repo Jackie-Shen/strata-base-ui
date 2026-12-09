@@ -252,6 +252,48 @@ fn draw_series(
     }
 }
 
+/// 不定进度条：一条固定宽度的亮色段从左到右循环滑过轨道（跑马灯），
+/// 不会来回伸缩。`phase` 取 0..1，由调用方按时间推进。
+pub struct MarqueeBar {
+    pub phase: f32,
+    pub color: Color,
+}
+
+impl canvas::Program<crate::app::Message, Theme, Renderer> for MarqueeBar {
+    type State = ();
+
+    fn draw(
+        &self,
+        _state: &Self::State,
+        renderer: &Renderer,
+        _theme: &Theme,
+        bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> Vec<Geometry<Renderer>> {
+        let width = bounds.width.max(1.0);
+        let height = bounds.height.max(1.0);
+        let radius = (height / 2.0).into();
+
+        // 亮段宽度约占轨道的四分之一，两端留出最小的可辨识宽度。
+        let span = (width * 0.26).clamp(48.0_f32.min(width), 140.0_f32.min(width));
+        let phase = self.phase.rem_euclid(1.0);
+        // 从完全滑出左侧到完全滑出右侧，循环衔接。
+        let x = phase * (width + span) - span;
+
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.fill(
+            &Path::rounded_rectangle(Point::new(0.0, 0.0), iced::Size::new(width, height), radius),
+            Color::from_rgb8(0x2D, 0x3A, 0x45),
+        );
+        frame.fill(
+            &Path::rounded_rectangle(Point::new(x, 0.0), iced::Size::new(span, height), radius),
+            self.color,
+        );
+
+        vec![frame.into_geometry()]
+    }
+}
+
 pub struct SparkChart<'a> {
     pub values: &'a VecDeque<f32>,
     pub revision: u64,

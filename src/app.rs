@@ -235,6 +235,8 @@ pub struct DownloadJob {
 #[derive(Debug, Clone)]
 pub enum DownloadEvent {
     Step(String),
+    /// 安装器确认图片编码器（mmproj）已就绪（本次下载或复用已有文件）。
+    VisionEncoder,
     Progress {
         label: String,
         done: u64,
@@ -962,6 +964,7 @@ impl App {
     }
 
     fn apply_download_event(&mut self, seq: u64, event: DownloadEvent) -> Task<Message> {
+        let images_encoder = self.lang().images_encoder();
         let Some(job) = self.download.as_mut() else {
             return Task::none();
         };
@@ -987,23 +990,46 @@ impl App {
                 job.current = title;
                 job.progress = None;
             }
+            DownloadEvent::VisionEncoder => {
+                for step in &mut job.steps {
+                    if step.state == StepState::Running {
+                        step.state = StepState::Done;
+                    }
+                }
+                if let Some(step) = job
+                    .steps
+                    .iter_mut()
+                    .find(|step| step.title == images_encoder)
+                {
+                    step.state = StepState::Done;
+                } else {
+                    job.steps.push(DownloadStep {
+                        title: images_encoder.to_owned(),
+                        state: StepState::Done,
+                    });
+                }
+                job.current = images_encoder.to_owned();
+                job.progress = None;
+            }
             DownloadEvent::Progress { label, done, total } => {
                 if !label.trim().is_empty() {
                     job.current = label;
                 }
-                let percent = if total > 0 {
-                    (done as f32 / total as f32 * 100.0).min(100.0)
+                // 草稿转换等阶段用 0/1、1/1 表示“进行中/完成”，没有字节量：
+                // 交给上面的跑马灯，别显示 0.0 / 0.0 GB。
+                if total <= 1 {
+                    job.progress = None;
                 } else {
-                    0.0
-                };
-                job.progress = Some(TaskProgress {
-                    percent,
-                    done_bytes: done,
-                    total_bytes: total,
-                    speed_bps: 0,
-                    eta_s: None,
-                    verifying: false,
-                });
+                    let percent = (done as f32 / total as f32 * 100.0).clamp(0.0, 100.0);
+                    job.progress = Some(TaskProgress {
+                        percent,
+                        done_bytes: done,
+                        total_bytes: total,
+                        speed_bps: 0,
+                        eta_s: None,
+                        verifying: false,
+                    });
+                }
             }
             DownloadEvent::Detail(line) => {
                 if !line.trim().is_empty() {
@@ -3666,8 +3692,8 @@ impl App {
             || downloading
             || matches!(self.phase, ServicePhase::Starting | ServicePhase::Stopping);
         let tick = if downloading {
-            // 不定进度条需要一个更快的节拍才看得出在动。
-            Duration::from_millis(80)
+            // 不定进度跑马灯需要较高的刷新率才顺滑。
+            Duration::from_millis(40)
         } else if live {
             Duration::from_secs(1)
         } else {
@@ -3888,21 +3914,38 @@ async fn run_installer_jsonl(
                     let _ = tx.send(DownloadEvent::Step(label));
                 }
                 Some("progress") => {
+                    // 两种进度事件：安装器用 label / done_bytes / total_bytes，
+                    // 预测草稿与图片组件用 step / done / total。
+                    let label = value
+                        .get("label")
+                        .or_else(|| value.get("step"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let number = |keys: [&str; 2]| {
+                        keys.iter()
+                            .find_map(|key| value.get(*key))
+                            .and_then(|field| {
+                                field
+                                    .as_u64()
+                                    .or_else(|| field.as_f64().map(|value| value.max(0.0) as u64))
+                            })
+                            .unwrap_or(0)
+                    };
                     let _ = tx.send(DownloadEvent::Progress {
-                        label: value
-                            .get("label")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        done: value
-                            .get("done_bytes")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(0),
-                        total: value
-                            .get("total_bytes")
-                            .and_then(serde_json::Value::as_u64)
-                            .unwrap_or(0),
+                        label,
+                        done: number(["done_bytes", "done"]),
+                        total: number(["total_bytes", "total"]),
                     });
+                }
+                Some("ok") => {
+                    let text = value
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default();
+                    if text.to_ascii_lowercase().starts_with("vision encoder") {
+                        let _ = tx.send(DownloadEvent::VisionEncoder);
+                    }
                 }
                 Some("warning") => {
                     let text = value

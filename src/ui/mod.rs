@@ -9,8 +9,8 @@ pub mod overview;
 pub mod settings;
 
 use iced::widget::{
-    Space, button, column, container, keyed_column, opaque, progress_bar, row, scrollable, stack,
-    text,
+    Space, button, canvas, column, container, keyed_column, opaque, progress_bar, row, scrollable,
+    stack, text,
 };
 use iced::{Alignment, Element, Length, Padding};
 
@@ -897,19 +897,17 @@ fn download_dialog(app: &App) -> Element<'_, Message> {
             .spacing(5),
         );
     } else if job.state == DownloadState::Running {
-        // 引擎组件准备等步骤没有字节进度：显示一条来回移动的进度条，避免看起来卡死。
+        // 引擎组件准备等步骤没有字节进度：跑马灯进度条持续单向滑动，避免看起来卡死。
         let elapsed = job.started.elapsed().as_millis() as f32;
-        let cycle = (elapsed % 1800.0) / 1800.0;
-        let pulse = if cycle < 0.5 {
-            cycle * 2.0
-        } else {
-            (1.0 - cycle) * 2.0
-        };
+        let phase = (elapsed % 1600.0) / 1600.0;
         body = body.push(
             column![
-                progress_bar(0.0..=100.0, 6.0 + pulse * 88.0)
-                    .girth(Length::Fixed(6.0))
-                    .style(theme::bar(theme::ACCENT)),
+                canvas(chart::MarqueeBar {
+                    phase,
+                    color: theme::ACCENT,
+                })
+                .width(Length::Fill)
+                .height(Length::Fixed(6.0)),
                 text(&job.current)
                     .size(10.5)
                     .color(theme::SOFT)

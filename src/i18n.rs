@@ -221,6 +221,7 @@ strings! {
     images: "图片输入" / "Image input",
     images_hint: "开启后，下载模型时会同时获取图片编码器（mmproj，约 0.9 GB）；关闭时只下载文本部分。已安装的模型保存后按此开关启动。" / "When on, downloading includes the image encoder (mmproj, about 0.9 GB); when off, only text files are fetched. Installed models follow this switch after saving.",
     images_unsupported: "该量化不支持图片输入。" / "This quantization does not support image input.",
+    images_encoder: "图片编码器（mmproj）" / "Image encoder (mmproj)",
     section_service: "服务接入" / "Service access",
     scope: "访问范围" / "Scope",
     port: "监听端口" / "Port",
