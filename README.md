@@ -52,15 +52,15 @@ cargo build --release --locked
 .\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\cli\components\control'
 ```
 
-打包只复制 Control 运行时本身，不会带上 `cli\manager`、`cli\install`、`cli\models`、`cli\profiles`、日志或凭据。运行时之后仍可通过应用内的更新功能升级。
+打包只复制 Control 运行时本身，不会带上 `config\`、`cli\install`、`cli\models`、`cli\profiles`、日志或凭据。运行时之后仍可通过应用内的更新功能升级。
 
 ## 数据和配置
 
-发布版使用可执行文件旁的 `cli\`。使用标准 Cargo `target\debug` 目录开发时，使用项目根目录的 `cli\`。
+发布版使用可执行文件旁的 `config\` 和 `cli\`。使用标准 Cargo `target\debug` 目录开发时，使用项目根目录的 `config\` 和 `cli\`。旧版本的 `cli\manager\` 会在首次启动时自动复制到 `config\`，旧目录保留不删。
 
 | 目录 | 内容 |
 | --- | --- |
-| `cli\manager` | 应用设置、配置草稿、CLI 设置和生成的运行配置 |
+| `config` | 应用设置、模型运行档案、CLI 设置和生成的运行配置 |
 | `cli\install` | Strata 模型运行配置 |
 | `cli\components` | CLI 运行时和引擎组件 |
 | `cli\models` | 新下载的模型 |
@@ -70,7 +70,7 @@ cargo build --release --locked
 
 模型和引擎可在界面中显式指定其他目录，切换目录不会移动已有文件。API Key 由应用保存在 Windows 凭据管理器中。可识别的外部 Strata 实例仅供查看。
 
-`cli\` 可能包含凭据、代理配置、模型路径和本地日志。发布时不要把使用过的 `cli\` 整体打包或提交；`scripts\package-release.ps1` 只复制干净的 Control 运行时代码，并排除已在源码仓库忽略的配置和模型数据。
+`config\` 和 `cli\` 可能包含凭据、代理配置、模型路径和本地日志。发布时不要把使用过的 `config\` 或 `cli\` 整体打包或提交；`scripts\package-release.ps1` 只复制干净的 Control 运行时代码，并排除已在源码仓库忽略的配置和模型数据。
 
 ## 设计和许可证
 

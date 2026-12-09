@@ -52,15 +52,15 @@ Runtime discovery defaults to the package. Clear `STRATA_CLI` and restart to swi
 .\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\cli\components\control'
 ```
 
-Packaging copies only the Control runtime itself and never `cli\manager`, `cli\install`, `cli\models`, `cli\profiles`, logs, or credentials. The runtime can still be upgraded later through the in-app updater.
+Packaging copies only the Control runtime itself and never `config\`, `cli\install`, `cli\models`, `cli\profiles`, logs, or credentials. The runtime can still be upgraded later through the in-app updater.
 
 ## Data and configuration
 
-Release builds use `cli\` alongside the executable. Standard Cargo development builds in `target\debug` use `cli\` at the project root.
+Release builds use `config\` and `cli\` alongside the executable. Standard Cargo development builds in `target\debug` use `config\` and `cli\` at the project root. The legacy `cli\manager\` directory is copied into `config\` on first launch and left in place.
 
 | Directory | Contents |
 | --- | --- |
-| `cli\manager` | App settings, profile drafts, CLI settings, and generated run configurations |
+| `config` | App settings, model profiles, CLI settings, and generated run configurations |
 | `cli\install` | Strata model run configurations |
 | `cli\components` | CLI runtime and engine components |
 | `cli\models` | Newly downloaded models |
@@ -70,7 +70,7 @@ Release builds use `cli\` alongside the executable. Standard Cargo development b
 
 You can explicitly choose other model and engine directories in Settings. Changing a directory does not move existing files. The app stores API keys in Windows Credential Manager. Recognized external Strata instances are shown as read-only.
 
-`cli\` may contain credentials, proxy settings, model paths, and local logs. Do not commit or package a used `cli\` directory; `scripts\package-release.ps1` copies only the pristine Control runtime and excludes the ignored configuration and model data.
+`config\` and `cli\` may contain credentials, proxy settings, model paths, and local logs. Do not commit or package used `config\` or `cli\` directories; `scripts\package-release.ps1` copies only the pristine Control runtime and excludes the ignored configuration and model data.
 
 ## Design and license
 

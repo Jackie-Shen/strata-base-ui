@@ -23,6 +23,8 @@ rustc-ice-*.txt
 
 # Portable Strata runtime/data root (components, configs, profiles, runtime).
 /cli/
+# App configuration (settings, profiles, generated run configs).
+/config/
 
 # Local environment, credentials, editor overrides and runtime exports.
 .env

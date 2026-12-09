@@ -491,7 +491,7 @@ fn asset_dir(configured: &str, default: &str) -> PathBuf {
 }
 
 /// 发布版以 exe 目录为根；标准 Cargo Debug 构建沿用工作区的 `cli`。
-fn app_install_root() -> PathBuf {
+pub fn app_install_root() -> PathBuf {
     let exe = std::env::current_exe().expect("cannot locate Strata Base UI executable");
     let exe_dir = exe.parent().expect("executable has no parent directory");
     #[cfg(debug_assertions)]

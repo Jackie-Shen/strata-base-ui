@@ -133,6 +133,7 @@ foreach ($dir in @($stage, $zipRoot)) {
     }
 }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $stage 'config') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'cli\components\control') | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'strata-base-ui.exe')
@@ -157,11 +158,11 @@ $startHere = @(
     '',
     '1. 将整个 ZIP 解压到可写目录，双击 strata-base-ui.exe。',
     '2. 首次使用可双击 Prepare-Model.cmd，按提示准备适合本机的模型（需要联网和足够的磁盘空间）。准备完成后重启应用，在模型库选择已准备的模型，保存配置并启动服务。也可把已有的 Strata 运行配置复制到 cli/install，原模型文件需保持可访问。',
-    '3. 已内置 Strata CLI 与 Python，模型和推理引擎按需下载。配置和运行数据默认写入 cli/ 目录。',
+    '3. 已内置 Strata CLI 与 Python，模型和推理引擎按需下载。应用配置写入 config/ 目录，模型和运行数据写入 cli/ 目录。',
     '',
     '1. Extract the entire ZIP to a writable directory and double-click strata-base-ui.exe.',
     '2. To prepare your first model, run Prepare-Model.cmd and follow its prompts. This requires internet access and sufficient free disk space. Restart the app, select the prepared model in the model library, save the profile, and start the service. You can also copy existing Strata run configurations to cli/install if their model files are still accessible.',
-    '3. The CLI and Python are included. Models and inference engines are downloaded as needed. Settings and runtime data default to the cli/ directory.',
+    '3. The CLI and Python are included. Models and inference engines are downloaded as needed. App settings live in config/; models and runtime data live in cli/.',
     '',
     "Strata Control $($runtime.Version): https://github.com/Niko1221/Strata/releases",
     'License: see LICENSE and the third-party notices included with Control.'
@@ -177,6 +178,7 @@ $prepareModel = @(
     '@echo off',
     'setlocal',
     'set "ROOT=%~dp0cli"',
+    'set "CONFIG=%~dp0config"',
     "set `"CONTROL=%ROOT%\components\control\$($runtime.Folder)`"",
     'if not exist "%CONTROL%\python\python.exe" (',
     '  set "CONTROL="',
@@ -200,10 +202,11 @@ $prepareModel = @(
     'set "STRATA_PROFILE_DIR=%ROOT%\profiles"',
     'set "STRATA_PRESET_DIR=%ROOT%\presets"',
     'set "STRATA_RUNTIME_DIR=%ROOT%\runtime"',
-    'set "STRATA_SETTINGS_FILE=%ROOT%\manager\cli-settings.json"',
+    'set "STRATA_SETTINGS_FILE=%CONFIG%\cli-settings.json"',
     'set "LOCALAPPDATA=%ROOT%\state"',
     'set "APPDATA=%ROOT%\roaming"',
-    'for %%D in (install manager models presets profiles runtime state roaming) do if not exist "%ROOT%\%%D" mkdir "%ROOT%\%%D"',
+    'if not exist "%CONFIG%" mkdir "%CONFIG%"',
+    'for %%D in (install models presets profiles runtime state roaming) do if not exist "%ROOT%\%%D" mkdir "%ROOT%\%%D"',
     'pushd "%CONTROL%" || exit /b 1',
     '"%CONTROL%\python\python.exe" "%CONTROL%\setup.py" --setup --no-start --data-dir "%ROOT%" --models-dir "%STRATA_MODELS_DIR%" %*',
     'set "RESULT=%ERRORLEVEL%"',

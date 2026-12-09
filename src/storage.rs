@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::model::{Profile, Settings};
 
-pub const CLI_SETTINGS_FILE: &str = "manager/cli-settings.json";
+pub const CLI_SETTINGS_FILE: &str = "cli-settings.json";
 const PORTABLE_DIRS: &[&str] = &[
     "models",
     "components",
@@ -16,18 +16,88 @@ const PORTABLE_DIRS: &[&str] = &[
     "roaming",
 ];
 
+/// 应用配置目录：`<程序目录>\config`（开发时即项目根目录的 `config`）。
+/// 模型、引擎等运行数据仍在 `cli\` 下，配置文件单独放，便于备份和升级。
 pub fn app_dir() -> PathBuf {
+    crate::model::app_install_root().join("config")
+}
+
+fn legacy_manager_dir() -> PathBuf {
     crate::model::default_portable_root().join("manager")
 }
 
 pub fn ensure_dir() -> PathBuf {
     let dir = app_dir();
     let _ = std::fs::create_dir_all(&dir);
+    migrate_legacy_manager(&legacy_manager_dir(), &dir);
     dir
+}
+
+/// 旧版本把应用配置放在 `cli\manager`；升级后首次启动复制到 `config\`，
+/// 旧目录保留不删，复制完成后写标记避免重复搬迁。
+fn migrate_legacy_manager(source: &Path, target: &Path) {
+    if source == target || !source.is_dir() {
+        return;
+    }
+    let marker = target.join(".migrated-from-manager");
+    if marker.is_file() {
+        return;
+    }
+    let _ = std::fs::create_dir_all(target);
+    // 新目录里已经有用户配置时不要用旧目录覆盖，只补缺。
+    let already_configured =
+        target.join("settings.json").is_file() || target.join("profiles.json").is_file();
+    if !already_configured {
+        for name in [
+            "settings.json",
+            "profiles.json",
+            "download-source.json",
+            "cli-settings.json",
+        ] {
+            copy_missing(&source.join(name), &target.join(name));
+        }
+        let _ = copy_dir_missing(&source.join("run-configs"), &target.join("run-configs"));
+    }
+    let _ = std::fs::write(&marker, b"migrated from cli\\manager\n");
+}
+
+fn copy_missing(from: &Path, to: &Path) {
+    if from.is_file() && !to.exists() {
+        if let Some(parent) = to.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::copy(from, to);
+    }
+}
+
+fn copy_dir_missing(from: &Path, to: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(from) else {
+        return false;
+    };
+    let mut copied = false;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let dest = to.join(entry.file_name());
+        if path.is_dir() {
+            copied |= copy_dir_missing(&path, &dest);
+        } else if !dest.exists() {
+            if let Some(parent) = dest.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if std::fs::copy(&path, &dest).is_ok() {
+                copied = true;
+            }
+        }
+    }
+    copied
 }
 
 pub fn settings_path() -> PathBuf {
     app_dir().join("settings.json")
+}
+
+pub fn cli_settings_path() -> PathBuf {
+    app_dir().join(CLI_SETTINGS_FILE)
 }
 
 pub fn profiles_path() -> PathBuf {
@@ -45,14 +115,15 @@ pub fn run_config_path(cli_profile: &str) -> PathBuf {
 }
 
 pub fn load_settings() -> Option<Settings> {
+    ensure_dir();
     let bytes = std::fs::read(settings_path()).ok()?;
     serde_json::from_slice(&bytes).ok()
 }
 
 /// 把下载来源写到 CLI 设置的同一目录，供应用外运行的安装器沿用。
 pub fn save_download_source(value: &str) {
+    ensure_dir();
     let path = app_dir().join("download-source.json");
-    let _ = std::fs::create_dir_all(app_dir());
     let value = serde_json::json!({ "download_source": value });
     let _ = write_json_atomic(&path, &value);
 }
@@ -62,6 +133,7 @@ pub fn load_download_source() -> Option<String> {
     let root = crate::model::default_portable_root();
     let candidates = [
         app_dir().join("download-source.json"),
+        legacy_manager_dir().join("download-source.json"),
         root.join("state")
             .join("Strata")
             .join("download-source.json"),
@@ -88,12 +160,17 @@ pub fn load_download_source() -> Option<String> {
 }
 
 pub fn save_settings(settings: &Settings) {
+    ensure_dir();
     if let Ok(bytes) = serde_json::to_vec_pretty(settings) {
         let _ = write_atomic(&settings_path(), &bytes);
     }
 }
 
-pub fn prepare_cli_asset_paths(root: &Path, settings: &mut Settings) -> std::io::Result<()> {
+pub fn prepare_cli_asset_paths(
+    root: &Path,
+    config_dir: &Path,
+    settings: &mut Settings,
+) -> std::io::Result<()> {
     use serde_json::Value;
     use std::io::{Error, ErrorKind};
 
@@ -109,7 +186,7 @@ pub fn prepare_cli_asset_paths(root: &Path, settings: &mut Settings) -> std::io:
             .map_err(|error| Error::new(ErrorKind::InvalidData, error))
     }
 
-    let cli_settings_path = root.join(CLI_SETTINGS_FILE);
+    let cli_settings_path = config_dir.join(CLI_SETTINGS_FILE);
     let data_dir = root.to_string_lossy();
     let existing = read_object(&cli_settings_path)?;
     let migrating_legacy = existing.is_none();
@@ -201,7 +278,7 @@ pub fn prepare_cli_asset_paths(root: &Path, settings: &mut Settings) -> std::io:
     if migrated.model_dir != settings.model_dir || migrated.engine_dir != settings.engine_dir {
         let migrated_json = serde_json::to_value(&migrated)
             .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
-        write_json_atomic(&root.join("manager/settings.json"), &migrated_json)?;
+        write_json_atomic(&config_dir.join("settings.json"), &migrated_json)?;
         *settings = migrated;
     }
 
@@ -218,6 +295,7 @@ pub fn prepare_cli_asset_paths(root: &Path, settings: &mut Settings) -> std::io:
 }
 
 pub fn load_profiles() -> Option<Vec<Profile>> {
+    ensure_dir();
     let bytes = std::fs::read(profiles_path()).ok()?;
     let mut profiles: Vec<Profile> = serde_json::from_slice(&bytes).ok()?;
     if profiles.is_empty() {
@@ -232,6 +310,7 @@ pub fn load_profiles() -> Option<Vec<Profile>> {
 }
 
 pub fn save_profiles(profiles: &mut [Profile]) {
+    ensure_dir();
     if let Ok(bytes) = serde_json::to_vec_pretty(profiles) {
         let _ = write_atomic(&profiles_path(), &bytes);
     }
@@ -314,18 +393,19 @@ mod tests {
         let legacy_path = root.join("settings.json");
         let legacy = r#"{"data_dir":"D:\\old\\models","preserve_me":true}"#;
         std::fs::write(&legacy_path, legacy).unwrap();
+        let config = root.join("config");
         let mut settings = super::Settings {
             model_dir: r"D:\old\models".to_owned(),
             engine_dir: r"D:\custom-engines".to_owned(),
             ..super::Settings::defaults()
         };
 
-        super::prepare_cli_asset_paths(&root, &mut settings).unwrap();
+        super::prepare_cli_asset_paths(&root, &config, &mut settings).unwrap();
 
         assert!(settings.model_dir.is_empty());
         assert_eq!(settings.engine_dir, r"D:\custom-engines");
         assert_eq!(std::fs::read_to_string(&legacy_path).unwrap(), legacy);
-        let cli_settings_path = root.join(super::CLI_SETTINGS_FILE);
+        let cli_settings_path = config.join(super::CLI_SETTINGS_FILE);
         let cli_settings: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&cli_settings_path).unwrap()).unwrap();
         assert_eq!(cli_settings["data_dir"].as_str(), root.to_str());
@@ -339,13 +419,13 @@ mod tests {
         super::write_json_atomic(&cli_settings_path, &cli_settings).unwrap();
         settings.model_dir = r"D:\example-package\cli\models".to_owned();
         settings.engine_dir = r"D:\example-package\cli\components".to_owned();
-        super::prepare_cli_asset_paths(&root, &mut settings).unwrap();
+        super::prepare_cli_asset_paths(&root, &config, &mut settings).unwrap();
         assert!(settings.model_dir.is_empty());
         assert!(settings.engine_dir.is_empty());
 
         std::fs::remove_file(cli_settings_path).unwrap();
-        std::fs::remove_file(root.join("manager/settings.json")).unwrap();
-        std::fs::remove_dir(root.join("manager")).unwrap();
+        std::fs::remove_file(config.join("settings.json")).unwrap();
+        std::fs::remove_dir(&config).unwrap();
         std::fs::remove_file(legacy_path).unwrap();
         for dir in super::PORTABLE_DIRS {
             std::fs::remove_dir(root.join(dir)).unwrap();
@@ -372,18 +452,56 @@ mod tests {
         )
         .unwrap();
 
+        let config = base.join("package").join("config");
         let mut settings = super::Settings::defaults();
-        super::prepare_cli_asset_paths(&root, &mut settings).unwrap();
+        super::prepare_cli_asset_paths(&root, &config, &mut settings).unwrap();
         assert_eq!(
             std::path::Path::new(&settings.model_dir),
             external.join("models")
         );
 
         // 应用设置已保存这个目录后，再次启动不能被迁移逻辑清空。
-        super::prepare_cli_asset_paths(&root, &mut settings).unwrap();
+        super::prepare_cli_asset_paths(&root, &config, &mut settings).unwrap();
         assert_eq!(
             std::path::Path::new(&settings.model_dir),
             external.join("models")
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn legacy_manager_config_is_migrated_to_config_dir() {
+        let base =
+            std::env::temp_dir().join(format!("strata-config-migration-{}", std::process::id()));
+        let source = base.join("cli").join("manager");
+        let target = base.join("config");
+        std::fs::create_dir_all(source.join("run-configs")).unwrap();
+        std::fs::write(source.join("settings.json"), r#"{"model_dir":""}"#).unwrap();
+        std::fs::write(source.join("profiles.json"), "[]").unwrap();
+        std::fs::write(
+            source.join("download-source.json"),
+            r#"{"download_source":"auto"}"#,
+        )
+        .unwrap();
+        std::fs::write(source.join("cli-settings.json"), r#"{"data_dir":"x"}"#).unwrap();
+        std::fs::write(source.join("run-configs/baseui-demo.json"), "{}").unwrap();
+
+        super::migrate_legacy_manager(&source, &target);
+
+        assert!(target.join("settings.json").is_file());
+        assert!(target.join("profiles.json").is_file());
+        assert!(target.join("download-source.json").is_file());
+        assert!(target.join("cli-settings.json").is_file());
+        assert!(target.join("run-configs/baseui-demo.json").is_file());
+        assert!(target.join(".migrated-from-manager").is_file());
+
+        // 已迁移后修改旧目录，不会覆盖新配置。
+        std::fs::write(source.join("settings.json"), r#"{"model_dir":"old"}"#).unwrap();
+        super::migrate_legacy_manager(&source, &target);
+        assert_eq!(
+            std::fs::read_to_string(target.join("settings.json")).unwrap(),
+            r#"{"model_dir":""}"#
         );
 
         let _ = std::fs::remove_dir_all(&base);

@@ -107,7 +107,7 @@ curl http://127.0.0.1:8080/v1/chat/completions ^
 
 | 资产 | 默认与边界 |
 |---|---|
-| 私有 CLI / App 数据 | 安装包内的 `cli\` 保存运行状态、设置、任务日志、自有模型登记及配置草稿。API Key 独立存入 Windows 凭据管理器。 |
+| 私有 CLI / App 数据 | 安装包内的 `config\` 保存应用设置、配置草稿、CLI 设置和生成的运行配置；`cli\` 保存运行状态、任务日志及自有模型登记。API Key 独立存入 Windows 凭据管理器。旧版 `cli\manager\` 会在首次启动时自动迁移到 `config\`。 |
 | 引擎/模型 | 默认使用包内的 `cli\components` 和 `cli\models`；可在设置中指定其他目录。 |
 | 外部导入 | 记录规范化位置、来源、分片、显示名及稳定 ID；文件归用户，不复制、不改写、不随 App 卸载。 |
 | profile | 私有草稿到上游 profile 的显式映射，使用独立命名空间/ID。不能用同名 preset 推断同一个 profile。 |

@@ -337,7 +337,9 @@ impl App {
         let mut settings = storage::load_settings().unwrap_or_default();
         settings.autostart = platform::autostart_enabled();
         let probe_root = crate::model::default_portable_root();
-        let storage_error = storage::prepare_cli_asset_paths(&probe_root, &mut settings).err();
+        let config_dir = storage::app_dir();
+        let storage_error =
+            storage::prepare_cli_asset_paths(&probe_root, &config_dir, &mut settings).err();
         let saved_download_source = settings.download_source.clone();
         if settings.download_source.is_none() {
             settings.download_source = storage::load_download_source();

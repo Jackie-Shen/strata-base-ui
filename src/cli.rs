@@ -206,10 +206,7 @@ impl Cli {
         command.env("STRATA_PROFILE_DIR", root.join("profiles"));
         command.env("STRATA_RUNTIME_DIR", root.join("runtime"));
         command.env("STRATA_PRESET_DIR", root.join("presets"));
-        command.env(
-            "STRATA_SETTINGS_FILE",
-            root.join(crate::storage::CLI_SETTINGS_FILE),
-        );
+        command.env("STRATA_SETTINGS_FILE", crate::storage::cli_settings_path());
         command.env("LOCALAPPDATA", root.join("state"));
         command.env("APPDATA", root.join("roaming"));
         if let Some(dir) = &options.models_dir {
