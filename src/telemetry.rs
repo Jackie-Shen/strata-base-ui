@@ -1,0 +1,252 @@
+//! 只读遥测采集：GET /metrics（带实例 API Key），标准化为 UI 快照。
+
+use std::time::Duration;
+
+use serde_json::Value;
+
+#[derive(Debug, Clone, Default)]
+pub struct Telemetry {
+    pub model: String,
+    pub engine_version: String,
+    pub loaded: bool,
+    pub context: u32,
+    pub uptime_s: u64,
+    pub decode: Option<f32>,
+    pub prefill: Option<f32>,
+    pub ram_used_gb: f32,
+    pub ram_total_gb: f32,
+    pub vram_used_gb: f32,
+    pub vram_total_gb: f32,
+    pub gpu: String,
+    pub pcie_gen: u8,
+    pub pcie_lanes: u8,
+    pub pcie_max_gen: u8,
+    pub pcie_mbps: f32,
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub sampled_at: f64,
+    pub activity: String,
+    pub error: Option<String>,
+}
+
+pub async fn fetch(api_url: &str, api_key: &str) -> Result<Telemetry, String> {
+    let base = api_url.trim_end_matches('/');
+    let base = base.strip_suffix("/v1").unwrap_or(base);
+    let url = format!("{base}/metrics");
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .map_err(|error| error.to_string())?;
+
+    let mut request = client.get(&url);
+    if !api_key.trim().is_empty() {
+        request = request.header("Authorization", format!("Bearer {api_key}"));
+    }
+
+    let response = request.send().await.map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status().as_u16()));
+    }
+    let value: Value = response.json().await.map_err(|error| error.to_string())?;
+    Ok(parse(&value))
+}
+
+fn parse(value: &Value) -> Telemetry {
+    let mut out = Telemetry {
+        activity: value
+            .pointer("/live/state")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown")
+            .to_owned(),
+        ..Telemetry::default()
+    };
+
+    out.model = value
+        .pointer("/engine/model")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    out.engine_version = value
+        .pointer("/engine/version")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    out.loaded = !out.model.is_empty() && out.activity != "unloaded";
+    out.context = value
+        .pointer("/engine/max_context")
+        .or_else(|| value.pointer("/engine/context"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+
+    out.sampled_at = value.get("time").and_then(Value::as_f64).unwrap_or(0.0);
+    let since = value
+        .pointer("/totals/since")
+        .and_then(Value::as_f64)
+        .unwrap_or(out.sampled_at);
+    out.uptime_s = if out.sampled_at > since {
+        (out.sampled_at - since) as u64
+    } else {
+        0
+    };
+
+    let live_tok = value
+        .pointer("/live/tok_s")
+        .or_else(|| value.pointer("/live/tok_s_mean"))
+        .and_then(Value::as_f64);
+    let live_prefill = value
+        .pointer("/live/prefill_tok_s_mean")
+        .and_then(Value::as_f64);
+    let latest = value
+        .get("requests")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first());
+
+    out.decode = live_tok
+        .map(|value| value as f32)
+        .or_else(|| latest.and_then(|item| rate(item, "output_tokens", "decode_ms")));
+    out.prefill = live_prefill
+        .map(|value| value as f32)
+        .or_else(|| latest.and_then(|item| rate(item, "prompt_tokens", "prompt_ms")));
+    if out.activity == "unloaded" {
+        out.decode = None;
+        out.prefill = None;
+    }
+
+    out.requests = value
+        .pointer("/totals/requests")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    out.input_tokens = value
+        .pointer("/totals/prompt_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    out.output_tokens = value
+        .pointer("/totals/output_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    out.cached_tokens = value
+        .pointer("/totals/reused")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+
+    out.ram_used_gb = gib(value.pointer("/hardware/ram_used").and_then(Value::as_f64));
+    out.ram_total_gb = gib(value.pointer("/hardware/ram_total").and_then(Value::as_f64));
+    out.vram_used_gb = gib(value
+        .pointer("/hardware/gpu_mem_used")
+        .and_then(Value::as_f64));
+    out.vram_total_gb = gib(value
+        .pointer("/hardware/gpu_mem_total")
+        .and_then(Value::as_f64));
+    out.gpu = value
+        .pointer("/hardware_static/gpu_name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    out.pcie_gen = value
+        .pointer("/hardware/gpu_pcie_gen")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u8;
+    out.pcie_lanes = value
+        .pointer("/hardware/gpu_pcie_width")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u8;
+    out.pcie_max_gen = value
+        .pointer("/hardware/gpu_pcie_gen_max")
+        .and_then(Value::as_u64)
+        .unwrap_or(out.pcie_gen as u64) as u8;
+    let rx = value
+        .pointer("/hardware/gpu_pcie_rx_mb")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let tx = value
+        .pointer("/hardware/gpu_pcie_tx_mb")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    out.pcie_mbps = (rx + tx) as f32;
+
+    out
+}
+
+fn rate(item: &Value, tokens: &str, millis: &str) -> Option<f32> {
+    let count = item.get(tokens).and_then(Value::as_f64)?;
+    let ms = item.get(millis).and_then(Value::as_f64)?;
+    if ms <= 0.0 {
+        None
+    } else {
+        Some((count / ms * 1000.0) as f32)
+    }
+}
+
+fn gib(bytes: Option<f64>) -> f32 {
+    (bytes.unwrap_or(0.0) / 1024.0 / 1024.0 / 1024.0) as f32
+}
+
+pub async fn unload(api_url: &str, api_key: &str) -> Result<(), String> {
+    let base = api_url.trim_end_matches('/');
+    let base = base.strip_suffix("/v1").unwrap_or(base);
+    let url = format!("{base}/v1/unload");
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let mut request = client.post(&url).json(&serde_json::json!({}));
+    if !api_key.trim().is_empty() {
+        request = request.header("Authorization", format!("Bearer {api_key}"));
+    }
+    let response = request.send().await.map_err(|error| error.to_string())?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("HTTP {}", response.status().as_u16()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_metrics_sample() {
+        let value = serde_json::json!({
+            "time": 100.0,
+            "engine": {"model": "m", "context": 32768},
+            "live": {"state": "idle", "tok_s": null},
+            "requests": [{"prompt_tokens": 1000, "prompt_ms": 500.0, "output_tokens": 50, "decode_ms": 1000.0}],
+            "totals": {"since": 40.0, "requests": 3, "prompt_tokens": 3000, "reused": 1000, "output_tokens": 300},
+            "hardware": {"ram_used": 8.0 * 1024.0 * 1024.0 * 1024.0, "ram_total": 16.0 * 1024.0 * 1024.0 * 1024.0, "gpu_mem_used": 4.0 * 1024.0 * 1024.0 * 1024.0, "gpu_mem_total": 8.0 * 1024.0 * 1024.0 * 1024.0, "gpu_pcie_gen": 4, "gpu_pcie_width": 16, "gpu_pcie_gen_max": 4, "gpu_pcie_rx_mb": 1.5, "gpu_pcie_tx_mb": 2.5},
+            "hardware_static": {"gpu_name": "GPU"}
+        });
+        let t = parse(&value);
+        assert_eq!(t.model, "m");
+        assert_eq!(t.uptime_s, 60);
+        assert_eq!(t.decode, Some(50.0));
+        assert_eq!(t.prefill, Some(2000.0));
+        assert_eq!(t.requests, 3);
+        assert_eq!(t.cached_tokens, 1000);
+        assert_eq!(t.ram_total_gb, 16.0);
+        assert_eq!(t.pcie_lanes, 16);
+        assert_eq!(t.pcie_mbps, 4.0);
+    }
+
+    #[test]
+    fn parses_live_unloaded_sample() {
+        let value = serde_json::json!({
+            "time": 1796801859.21,
+            "engine": {"model": "qwen3.8-flash-next-iq3_s", "max_context": 204800, "version": "0.1.73"},
+            "live": {"state": "unloaded", "tok_s": null, "prefill_tok_s_mean": null},
+            "requests": [],
+            "totals": {"since": 1796801854.86, "requests": 0, "prompt_tokens": 0, "reused": 0, "output_tokens": 0},
+            "hardware": {"ram_used": 32985964544.0, "ram_total": 137356627968.0, "gpu_mem_used": 1350291456.0, "gpu_mem_total": 34351349760.0, "gpu_pcie_gen": 1, "gpu_pcie_width": 16, "gpu_pcie_gen_max": 4},
+            "hardware_static": {"gpu_name": "NVIDIA GeForce RTX 4080 SUPER"}
+        });
+        let t = parse(&value);
+        assert_eq!(t.context, 204800);
+        assert!(!t.loaded);
+        assert_eq!(t.uptime_s, 4);
+        assert_eq!(t.ram_total_gb.round(), 128.0);
+        assert_eq!(t.vram_total_gb.round(), 32.0);
+    }
+}

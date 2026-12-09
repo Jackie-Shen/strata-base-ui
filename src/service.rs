@@ -1,0 +1,796 @@
+//! 上游内容映射：模型列表 → 配置，引擎列表 → 视图，配置 → 私有 run config 副本。
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value};
+
+use crate::cli::{Cli, CliError, RunOptions};
+use crate::model::{
+    ArgPair, DiscoveredModel, Drafting, EngineFamily, EngineState, EngineVersion, Profile, Scope,
+    profile_id_for,
+};
+use crate::storage;
+
+const RESERVED_ARGS: &[&str] = &[
+    "--port",
+    "--host",
+    "--parallel",
+    "--max-context",
+    "--ctx-size",
+    "--api-key",
+    "--api-keys",
+    "--profile",
+    "--die-with-pid",
+    "--shutdown-timeout",
+    "--pack",
+    "--native",
+    "--ple-gguf",
+    "--model",
+    "--model-path",
+    "--alias",
+    "--mmproj",
+    "--draft",
+    "--draft-model",
+    "--mtp",
+    "--log",
+    "--ready-file",
+];
+
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeInfo {
+    pub state: String,
+    pub api_url: Option<String>,
+    pub instance_id: String,
+    pub owner_id: String,
+    pub model_state: String,
+    pub generation_ready: bool,
+    pub host_pid: u64,
+    pub child_pid: u64,
+    pub error: Option<String>,
+    pub api_identity_verified: bool,
+}
+
+impl RuntimeInfo {
+    pub fn loaded_or_ready(&self) -> bool {
+        self.state == "ready"
+            || self.generation_ready
+            || self.model_state == "ready"
+            || self.api_identity_verified
+    }
+}
+
+static _OLD_RUNTIME_INFO: () = ();
+
+pub fn parse_runtime(value: &Value) -> RuntimeInfo {
+    let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    let state = value
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or(if ok { "unknown" } else { "stopped" })
+        .to_owned();
+    let error = value
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("error").and_then(Value::as_str))
+        .map(str::to_owned)
+        .filter(|message| !message.trim().is_empty())
+        .or_else(|| {
+            // 结构化的失败结果可能只给出 state=failed；不要把它当成“运行但未就绪”。
+            (state == "failed").then(|| {
+                value
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| "启动失败".to_owned())
+            })
+        });
+
+    RuntimeInfo {
+        state,
+        api_url: value
+            .get("api_url")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        instance_id: value
+            .get("instance_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        owner_id: value
+            .get("owner_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        model_state: value
+            .get("model_state")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        generation_ready: value
+            .get("generation_ready")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        host_pid: value.get("host_pid").and_then(Value::as_u64).unwrap_or(0),
+        child_pid: value.get("child_pid").and_then(Value::as_u64).unwrap_or(0),
+        error,
+        api_identity_verified: value
+            .get("api_identity_verified")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    }
+}
+
+pub fn discovered_models(value: &Value) -> Vec<DiscoveredModel> {
+    let mut out = Vec::new();
+    let Some(models) = value.get("models").and_then(Value::as_array) else {
+        return out;
+    };
+
+    for model in models {
+        let id = model
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let name = model
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or(&id)
+            .to_owned();
+        let source_config = model
+            .get("source_config")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let context_tokens = model
+            .get("context_tokens")
+            .and_then(Value::as_u64)
+            .map(|value| value as u32);
+        let config = read_config(Path::new(&source_config)).unwrap_or(Value::Null);
+
+        out.push(DiscoveredModel {
+            id,
+            name,
+            source_config,
+            context_tokens,
+            aliases: config_aliases(&config),
+            api_key: config_string(&config, "api_key"),
+            drafting: config_drafting(&config),
+            model_id: config_string(&config, "model_name"),
+            model_root: config_model_root(&config),
+        });
+    }
+
+    out
+}
+
+pub fn profiles_from_models(models: &[DiscoveredModel]) -> Vec<Profile> {
+    models
+        .iter()
+        .enumerate()
+        .map(|(index, model)| {
+            let context = model
+                .context_tokens
+                .or_else(|| config_context(Path::new(&model.source_config)))
+                .map(|tokens| (tokens / 1024).max(1))
+                .unwrap_or(32);
+            let model_id = if model.model_id.is_empty() {
+                model.id.clone()
+            } else {
+                model.model_id.clone()
+            };
+
+            Profile {
+                id: index as u64 + 1,
+                name: model.id.clone(),
+                model: model.name.clone(),
+                quant: infer_quant(&model.name),
+                context,
+                parallel: "4".to_owned(),
+                aliases: model.aliases.clone(),
+                drafting: model.drafting,
+                scope: Scope::Local,
+                port: (8080 + index as u16).to_string(),
+                api_key: model.api_key.clone(),
+                key_dirty: !model.api_key.trim().is_empty(),
+                user_args: Vec::new(),
+                dirty: false,
+                missing: false,
+                source_config: Some(model.source_config.clone()),
+                local_path: None,
+                cli_profile: profile_id_for(&model.id),
+                model_id,
+            }
+        })
+        .collect()
+}
+
+pub fn engine_families(value: &Value) -> Vec<EngineFamily> {
+    let mut out = Vec::new();
+    let Some(families) = value.get("families").and_then(Value::as_array) else {
+        return out;
+    };
+
+    for family in families {
+        let family_id = family
+            .get("family")
+            .and_then(Value::as_str)
+            .unwrap_or("engine")
+            .to_owned();
+        let title = family
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if family_id == "qwen" {
+                    "Qwen 及通用模型".to_owned()
+                } else {
+                    family_id.trim_start_matches("shape:").to_owned()
+                }
+            });
+
+        let mut versions = Vec::new();
+        let mut badge = None;
+        let mut total_bytes = 0.0;
+        let mut installed = 0usize;
+
+        if let Some(engines) = family.get("engines").and_then(Value::as_array) {
+            for engine in engines {
+                let active = engine
+                    .get("active")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let version = engine
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let backend = engine
+                    .get("backend")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let variant = engine
+                    .get("variant")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let bytes = engine.get("bytes").and_then(Value::as_u64).unwrap_or(0) as f64;
+                total_bytes += bytes;
+                installed += 1;
+
+                if active {
+                    badge = Some(format!(
+                        "已激活 · v{version}{}",
+                        if backend.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {}", backend.to_ascii_uppercase())
+                        }
+                    ));
+                }
+
+                let note = if engine
+                    .get("running")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    "当前正在使用 · 签名与文件校验通过 · 正在使用的引擎不可删除".to_owned()
+                } else if !engine
+                    .get("can_delete")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true)
+                {
+                    engine
+                        .get("delete_blocked")
+                        .and_then(Value::as_str)
+                        .unwrap_or("当前不可删除")
+                        .to_owned()
+                } else if engine
+                    .get("can_use")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    "可切换至此版本".to_owned()
+                } else {
+                    "已安装".to_owned()
+                };
+
+                versions.push(EngineVersion {
+                    raw: engine
+                        .get("folder")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| version.clone()),
+                    version: format!(
+                        "v{version}{}",
+                        if variant.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" · {variant}")
+                        }
+                    ),
+                    state: if active {
+                        EngineState::Active
+                    } else {
+                        EngineState::Retained
+                    },
+                    detail: format!(
+                        "{} · {}",
+                        backend.to_ascii_uppercase(),
+                        engine
+                            .get("platform")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                    ),
+                    note,
+                    size: format_gb(bytes),
+                });
+            }
+        }
+
+        versions.sort_by(|a, b| b.version.cmp(&a.version));
+
+        out.push(EngineFamily {
+            name: title.clone(),
+            component: if family_id == "qwen" {
+                "strata-engine".to_owned()
+            } else {
+                format!("strata-{}", family_id.trim_start_matches("shape:"))
+            },
+            description: family
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| {
+                    format!(
+                        "组件目录 {} · {installed} 个已安装版本 · 合计 {}",
+                        value
+                            .get("components_dir")
+                            .and_then(Value::as_str)
+                            .unwrap_or("—"),
+                        format_gb(total_bytes)
+                    )
+                }),
+            badge,
+            versions,
+            used_by: 0,
+            shared: family_id == "qwen",
+        });
+    }
+
+    out
+}
+
+pub fn write_run_config(profile: &Profile) -> Result<PathBuf, String> {
+    let Some(source) = &profile.source_config else {
+        return Err("此配置尚未绑定模型运行配置".to_owned());
+    };
+    let mut config =
+        read_config(Path::new(source)).ok_or_else(|| format!("无法读取模型运行配置：{source}"))?;
+    let Some(object) = config.as_object_mut() else {
+        return Err("模型运行配置不是 JSON 对象".to_owned());
+    };
+
+    if let Ok(port) = profile.port.trim().parse::<u64>() {
+        object.insert("port".to_owned(), Value::from(port));
+    }
+
+    let aliases: Vec<Value> = profile
+        .aliases
+        .split(',')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| Value::from(value.to_owned()))
+        .collect();
+    object.insert("aliases".to_owned(), Value::Array(aliases));
+
+    // 凭据只存 Windows Credential Manager，并经 STRATA_API_KEY 传给自有实例；
+    // 运行配置副本中绝不写入明文 Key。
+    object.remove("api_key");
+    object.remove("api_keys");
+
+    match profile.drafting {
+        // Auto 表示交给引擎决定：不能把源配置里的历史选择继续带进来。
+        Drafting::Auto => {
+            object.remove("drafting");
+        }
+        Drafting::Mtp => {
+            object.insert("drafting".to_owned(), Value::from("mtp"));
+        }
+        Drafting::DFlash => {
+            object.insert("drafting".to_owned(), Value::from("dflash2"));
+        }
+        Drafting::Off => {
+            object.insert("drafting".to_owned(), Value::from("off"));
+        }
+    }
+
+    object.insert("ui_context_chosen".to_owned(), Value::Bool(true));
+    let context_tokens = profile.context.saturating_mul(1024).max(1024);
+    let mut args = object
+        .get("args")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    set_arg(&mut args, "--max-context", &context_tokens.to_string());
+    for arg in &profile.user_args {
+        let key = arg.key.trim();
+        if key.is_empty() || !key.starts_with("--") || RESERVED_ARGS.contains(&key) {
+            continue;
+        }
+        remove_arg(&mut args, key);
+        args.push(Value::from(key.to_owned()));
+        if !arg.value.trim().is_empty() {
+            args.push(Value::from(arg.value.trim().to_owned()));
+        }
+    }
+    object.insert("args".to_owned(), Value::Array(args));
+
+    let path = storage::run_config_path(&profile.cli_profile);
+    storage::write_json_atomic(&path, &config).map_err(|error| error.to_string())?;
+    Ok(path)
+}
+
+pub async fn sync_profile(
+    cli: &Cli,
+    profile: &Profile,
+    options: &RunOptions,
+) -> Result<(), CliError> {
+    if profile.cli_profile.trim().is_empty() {
+        return Err(CliError {
+            message: "配置没有 CLI profile 标识".to_owned(),
+            code: None,
+        });
+    }
+
+    let config = write_run_config(profile).map_err(|message| CliError {
+        message,
+        code: None,
+    })?;
+    let config = config.to_string_lossy().to_string();
+
+    let profiles = cli.profiles(options).await?;
+    let exists = profiles
+        .get("profiles")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items.iter().any(|item| {
+                item.get("id").and_then(Value::as_str) == Some(profile.cli_profile.as_str())
+            })
+        })
+        .unwrap_or(false);
+
+    if exists {
+        cli.profile_use_config(&profile.cli_profile, &config, options)
+            .await?;
+    } else {
+        cli.profile_create(&profile.cli_profile, &config, options)
+            .await?;
+    }
+
+    let host = match profile.scope {
+        Scope::Local => "127.0.0.1",
+        Scope::Lan => "0.0.0.0",
+    };
+    let mut assignments = vec![format!("host={host}")];
+    if let Ok(port) = profile.port.trim().parse::<u16>() {
+        assignments.push(format!("port={port}"));
+    }
+    if let Ok(parallel) = profile.parallel.trim().parse::<u16>() {
+        assignments.push(format!("parallel={parallel}"));
+    }
+    cli.profile_set(&profile.cli_profile, &assignments, options)
+        .await?;
+
+    Ok(())
+}
+
+pub fn read_api_key(profile: &Profile) -> String {
+    profile.api_key.clone()
+}
+
+fn read_config(path: &Path) -> Option<Value> {
+    let bytes = std::fs::read(path).ok()?;
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    serde_json::from_slice(bytes).ok()
+}
+
+fn config_string(config: &Value, key: &str) -> String {
+    config
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn config_aliases(config: &Value) -> String {
+    config
+        .get("aliases")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .unwrap_or_default()
+}
+
+fn config_drafting(config: &Value) -> Drafting {
+    match config
+        .get("drafting")
+        .and_then(Value::as_str)
+        .unwrap_or("auto")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "off" => Drafting::Off,
+        "mtp" => Drafting::Mtp,
+        "dflash2" => Drafting::DFlash,
+        _ => Drafting::Auto,
+    }
+}
+
+fn config_model_root(config: &Value) -> Option<String> {
+    let args = config.get("args")?.as_array()?;
+    for flag in ["--pack", "--native"] {
+        let Some(index) = args.iter().position(|value| value.as_str() == Some(flag)) else {
+            continue;
+        };
+        let Some(value) = args.get(index + 1).and_then(Value::as_str) else {
+            continue;
+        };
+        let path = Path::new(value);
+        if let Some(root) = path.parent().and_then(|parent| parent.parent()) {
+            return Some(root.to_string_lossy().to_string());
+        }
+    }
+    None
+}
+
+fn config_context(path: &Path) -> Option<u32> {
+    let config = read_config(path)?;
+    let args = config.get("args")?.as_array()?;
+    let index = args
+        .iter()
+        .position(|value| value.as_str() == Some("--max-context"))?;
+    args.get(index + 1)?.as_str()?.parse::<u32>().ok()
+}
+
+fn set_arg(args: &mut Vec<Value>, flag: &str, value: &str) {
+    if let Some(index) = args.iter().position(|item| item.as_str() == Some(flag)) {
+        let has_value = args
+            .get(index + 1)
+            .and_then(Value::as_str)
+            .is_some_and(|next| !next.starts_with("--"));
+        if has_value {
+            args[index + 1] = Value::from(value.to_owned());
+        } else {
+            args.insert(index + 1, Value::from(value.to_owned()));
+        }
+    } else {
+        args.push(Value::from(flag.to_owned()));
+        args.push(Value::from(value.to_owned()));
+    }
+}
+
+fn remove_arg(args: &mut Vec<Value>, flag: &str) {
+    while let Some(index) = args.iter().position(|item| item.as_str() == Some(flag)) {
+        args.remove(index);
+        if let Some(next) = args.get(index) {
+            if !next.as_str().is_some_and(|value| value.starts_with("--")) {
+                args.remove(index);
+            }
+        }
+    }
+}
+
+pub fn quant_for_name(name: &str) -> String {
+    infer_quant(name)
+}
+
+fn infer_quant(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    for token in lower.split(['-', '_', '.', ' ']) {
+        let token = token.trim();
+        if token.is_empty() || token.starts_with("qwen") {
+            continue;
+        }
+        let quant = token.starts_with("iq")
+            || (token.starts_with('q')
+                && token.chars().nth(1).is_some_and(|ch| ch.is_ascii_digit()))
+            || token == "f16"
+            || token.starts_with("bf16");
+        if quant && token.len() <= 12 {
+            return token.to_ascii_uppercase();
+        }
+    }
+    "—".to_owned()
+}
+
+fn format_gb(bytes: f64) -> String {
+    let gb = bytes / 1024.0 / 1024.0 / 1024.0;
+    if gb >= 0.1 {
+        format!("{gb:.1} GB")
+    } else {
+        format!("{:.0} MB", bytes / 1024.0 / 1024.0)
+    }
+}
+
+/// 读取官方应用 ready 文件，用于展示外部实例（只读）。
+pub fn external_ready() -> Option<(String, String)> {
+    let local = std::env::var("LOCALAPPDATA").ok()?;
+    let dir = PathBuf::from(local).join("Strata").join("runtime");
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+        else {
+            continue;
+        };
+        if !name.ends_with(".ready.json") {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        if value.get("api_state").and_then(Value::as_str) == Some("ready") {
+            let Some(url) = value.get("api_url").and_then(Value::as_str) else {
+                continue;
+            };
+            if !endpoint_reachable(url) {
+                continue;
+            }
+            let model = value.get("model_id").and_then(Value::as_str).unwrap_or("");
+            return Some((url.to_owned(), model.to_owned()));
+        }
+    }
+    None
+}
+
+/// 就绪文件可能残留在磁盘上；先确认端点仍然接受连接，避免把陈旧文件当成外部实例。
+fn endpoint_reachable(url: &str) -> bool {
+    use std::net::{TcpStream, ToSocketAddrs};
+
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .unwrap_or(url);
+    let authority = rest.split('/').next().unwrap_or(rest);
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let default_port = if url.starts_with("https://") { 443 } else { 80 };
+    let target = if authority.contains(':') {
+        authority.to_owned()
+    } else {
+        format!("{authority}:{default_port}")
+    };
+    let Ok(mut addresses) = target.to_socket_addrs() else {
+        return false;
+    };
+    addresses.any(|address| {
+        TcpStream::connect_timeout(&address, std::time::Duration::from_millis(250)).is_ok()
+    })
+}
+
+/// 读取官方应用 runtime 目录中某个 profile 的 ready 文件。
+pub fn ready_for_profile(profile: &str) -> Option<Value> {
+    let local = std::env::var("LOCALAPPDATA").ok()?;
+    let dir = PathBuf::from(local).join("Strata").join("runtime");
+    let entries = std::fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_name()?.to_string_lossy();
+        if name.starts_with(profile) && name.ends_with(".ready.json") {
+            let bytes = std::fs::read(&path).ok()?;
+            return serde_json::from_slice(&bytes).ok();
+        }
+    }
+    None
+}
+
+/// 将引擎 JSON 中的 `why_not` 等错误信息提取为一行说明。
+pub fn engine_error(value: &Value) -> Option<String> {
+    value
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .or_else(|| value.get("error").and_then(Value::as_str))
+        .map(str::to_owned)
+        .filter(|message| !message.trim().is_empty())
+}
+
+/// 生成一个空配置，用于没有模型时的默认展示。
+pub fn blank_profile(index: u64) -> Profile {
+    Profile {
+        id: index,
+        name: format!("profile-{index}"),
+        model: "未选择模型".to_owned(),
+        quant: "—".to_owned(),
+        context: 8,
+        parallel: "4".to_owned(),
+        aliases: String::new(),
+        drafting: Drafting::Auto,
+        scope: Scope::Local,
+        port: (8080 + index as u16).to_string(),
+        api_key: String::new(),
+        key_dirty: false,
+        user_args: Vec::new(),
+        dirty: false,
+        missing: true,
+        source_config: None,
+        local_path: None,
+        cli_profile: String::new(),
+        model_id: String::new(),
+    }
+}
+
+/// 合并键值对参数到配置副本（供未来设置页使用）。
+pub fn args_from_pairs(pairs: &[ArgPair]) -> Map<String, Value> {
+    let mut out = Map::new();
+    for pair in pairs {
+        out.insert(pair.key.clone(), Value::from(pair.value.clone()));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_config_strips_key_and_applies_form_fields() {
+        let dir = std::env::temp_dir().join("strata-base-ui-tests");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let source = dir.join("source-config.json");
+        let source_value = serde_json::json!({
+            "model_name": "test-model",
+            "api_key": "plaintext-should-not-copy",
+            "args": ["--max-context", "4096", "--keep"]
+        });
+        std::fs::write(&source, serde_json::to_vec_pretty(&source_value).unwrap()).unwrap();
+
+        let mut profile = blank_profile(99);
+        profile.cli_profile = "baseui-unit-test".to_owned();
+        profile.source_config = Some(source.to_string_lossy().to_string());
+        profile.port = "8099".to_owned();
+        profile.context = 200;
+        profile.aliases = "alpha, beta".to_owned();
+        profile.user_args.push(ArgPair {
+            key: "--threads".to_owned(),
+            value: "8".to_owned(),
+        });
+        profile.user_args.push(ArgPair {
+            key: "--host".to_owned(),
+            value: "0.0.0.0".to_owned(),
+        });
+
+        let path = write_run_config(&profile).expect("write config");
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(value.get("api_key").is_none());
+        assert_eq!(
+            value.get("port").and_then(serde_json::Value::as_u64),
+            Some(8099)
+        );
+        assert_eq!(value["aliases"], serde_json::json!(["alpha", "beta"]));
+        assert_eq!(value["ui_context_chosen"], serde_json::json!(true));
+        let args = value["args"].as_array().unwrap();
+        let has_pair = |a: &str, b: &str| {
+            args.windows(2)
+                .any(|w| w[0].as_str() == Some(a) && w[1].as_str() == Some(b))
+        };
+        assert!(has_pair("--max-context", "204800"));
+        assert!(has_pair("--threads", "8"));
+        assert!(!has_pair("--host", "0.0.0.0"));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_dir(&dir);
+    }
+}

@@ -1,0 +1,695 @@
+//! 应用领域数据。当前阶段为界面骨架，数据全部可替换为真实适配器快照。
+
+use std::collections::VecDeque;
+
+use serde::{Deserialize, Serialize};
+
+use crate::i18n::Locale;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Overview,
+    Models,
+    Engines,
+    Settings,
+    Logs,
+    Setup,
+}
+
+impl Page {
+    pub const ALL: [Page; 6] = [
+        Page::Overview,
+        Page::Models,
+        Page::Engines,
+        Page::Settings,
+        Page::Logs,
+        Page::Setup,
+    ];
+
+    pub fn icon(self) -> &'static [u8] {
+        match self {
+            Page::Overview => crate::icons::GRID,
+            Page::Models => crate::icons::LAYERS,
+            Page::Engines => crate::icons::CHIP,
+            Page::Settings => crate::icons::GEAR,
+            Page::Logs => crate::icons::LOG,
+            Page::Setup => crate::icons::COMPASS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scenario {
+    Ready,
+    Empty,
+    Stopped,
+    Loading,
+    External,
+    Unknown,
+}
+
+impl Scenario {
+    pub const ALL: [Scenario; 6] = [
+        Scenario::Ready,
+        Scenario::Empty,
+        Scenario::Stopped,
+        Scenario::Loading,
+        Scenario::External,
+        Scenario::Unknown,
+    ];
+
+    pub fn phase(self) -> ServicePhase {
+        match self {
+            Scenario::Ready => ServicePhase::Ready,
+            Scenario::Empty => ServicePhase::NotConfigured,
+            Scenario::Stopped => ServicePhase::Stopped,
+            Scenario::Loading => ServicePhase::Starting,
+            Scenario::External => ServicePhase::External,
+            Scenario::Unknown => ServicePhase::Unknown,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServicePhase {
+    NotConfigured,
+    Stopped,
+    Starting,
+    Ready,
+    Unready,
+    Stopping,
+    External,
+    Unknown,
+}
+
+impl ServicePhase {
+    pub fn is_ready(self) -> bool {
+        matches!(self, ServicePhase::Ready | ServicePhase::Unready)
+    }
+
+    pub fn can_start(self) -> bool {
+        matches!(
+            self,
+            ServicePhase::NotConfigured | ServicePhase::Stopped | ServicePhase::Unknown
+        )
+    }
+
+    pub fn is_read_only(self) -> bool {
+        matches!(self, ServicePhase::External)
+    }
+
+    pub fn tone(self) -> Tone {
+        match self {
+            ServicePhase::Ready => Tone::Success,
+            ServicePhase::Starting | ServicePhase::Stopping => Tone::Warning,
+            ServicePhase::NotConfigured
+            | ServicePhase::Stopped
+            | ServicePhase::External
+            | ServicePhase::Unknown => Tone::Neutral,
+            ServicePhase::Unready => Tone::Warning,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    Success,
+    Warning,
+    Danger,
+    Neutral,
+    Accent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Drafting {
+    Auto,
+    Mtp,
+    DFlash,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Scope {
+    Local,
+    Lan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArgPair {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Profile {
+    pub id: u64,
+    pub name: String,
+    pub model: String,
+    pub quant: String,
+    pub context: u32,
+    pub parallel: String,
+    pub aliases: String,
+    pub drafting: Drafting,
+    pub scope: Scope,
+    pub port: String,
+    #[serde(skip)]
+    pub api_key: String,
+    /// API Key 是否需要写回 Credential Manager；避免每次保存都对所有配置做一次系统凭据写入。
+    #[serde(skip)]
+    pub key_dirty: bool,
+    pub user_args: Vec<ArgPair>,
+    pub dirty: bool,
+    pub missing: bool,
+    #[serde(default)]
+    pub source_config: Option<String>,
+    /// App 侧登记的本地 GGUF 路径；只记录，不代表上游已绑定运行配置。
+    #[serde(default)]
+    pub local_path: Option<String>,
+    #[serde(default)]
+    pub cli_profile: String,
+    #[serde(default)]
+    pub model_id: String,
+}
+
+impl Profile {
+    fn new(
+        id: u64,
+        name: &str,
+        model: &str,
+        quant: &str,
+        context: u32,
+        port: &str,
+        scope: Scope,
+    ) -> Self {
+        Self {
+            id,
+            name: name.to_owned(),
+            model: model.to_owned(),
+            quant: quant.to_owned(),
+            context,
+            parallel: "4".to_owned(),
+            aliases: String::new(),
+            drafting: Drafting::Auto,
+            scope,
+            port: port.to_owned(),
+            api_key: String::new(),
+            key_dirty: false,
+            user_args: Vec::new(),
+            dirty: false,
+            missing: false,
+            source_config: None,
+            local_path: None,
+            cli_profile: String::new(),
+            model_id: String::new(),
+        }
+    }
+
+    pub fn context_label(&self) -> String {
+        format_context(self.context)
+    }
+
+    pub fn base_url(&self) -> String {
+        let host = match self.scope {
+            Scope::Local => "127.0.0.1",
+            Scope::Lan => "0.0.0.0",
+        };
+        format!("http://{host}:{}/v1", self.port)
+    }
+
+    pub fn client_url(&self) -> String {
+        format!("http://127.0.0.1:{}/v1", self.port)
+    }
+
+    pub fn model_id(&self) -> String {
+        let base = self.model.to_lowercase().replace(' ', "-");
+        if let Some(alias) = self
+            .aliases
+            .split(',')
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+        {
+            alias.to_owned()
+        } else {
+            base
+        }
+    }
+}
+
+pub fn format_context(k: u32) -> String {
+    if k >= 1024 {
+        format!("{}M", k / 1024)
+    } else {
+        format!("{k}K")
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Metrics {
+    pub decode: VecDeque<f32>,
+    pub prefill: VecDeque<f32>,
+    pub pcie_history: VecDeque<f32>,
+    pub ram_used: f32,
+    pub ram_total: f32,
+    pub vram_used: f32,
+    pub vram_total: f32,
+    pub gpu: String,
+    pub pcie_gen: u8,
+    pub pcie_lanes: u8,
+    pub pcie_max_gen: u8,
+    pub pcie_mbps: f32,
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub sample_age_secs: u32,
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        let mut decode = VecDeque::new();
+        let mut prefill = VecDeque::new();
+        let mut pcie_history = VecDeque::new();
+
+        for i in 0..60 {
+            let t = i as f32;
+            decode.push_back(38.0 + (t * 0.31).sin() * 5.5 + (t * 0.11).cos() * 2.4);
+            prefill.push_back(1180.0 + (t * 0.23).cos() * 180.0 + (t * 0.07).sin() * 90.0);
+            pcie_history.push_back(2.6 + (t * 0.4).sin() * 0.7);
+        }
+
+        Self {
+            decode,
+            prefill,
+            pcie_history,
+            ram_used: 18.2,
+            ram_total: 32.0,
+            vram_used: 8.4,
+            vram_total: 24.0,
+            gpu: "RTX 4090".to_owned(),
+            pcie_gen: 1,
+            pcie_lanes: 16,
+            pcie_max_gen: 4,
+            pcie_mbps: 3.1,
+            requests: 214,
+            input_tokens: 14_201,
+            output_tokens: 4_441,
+            cached_tokens: 3_120,
+            sample_age_secs: 0,
+        }
+    }
+}
+
+impl Metrics {
+    pub fn blank() -> Self {
+        Self {
+            decode: VecDeque::new(),
+            prefill: VecDeque::new(),
+            pcie_history: VecDeque::new(),
+            ram_used: 0.0,
+            ram_total: 0.0,
+            vram_used: 0.0,
+            vram_total: 0.0,
+            gpu: String::new(),
+            pcie_gen: 0,
+            pcie_lanes: 0,
+            pcie_max_gen: 0,
+            pcie_mbps: 0.0,
+            requests: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            cached_tokens: 0,
+            sample_age_secs: 0,
+        }
+    }
+
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens
+    }
+
+    pub fn cache_rate(&self) -> Option<f32> {
+        if self.input_tokens == 0 {
+            None
+        } else {
+            Some(self.cached_tokens as f32 / self.input_tokens as f32)
+        }
+    }
+
+    pub fn tick(&mut self, tick: u64) {
+        let t = tick as f32;
+        let decode = 40.0 + (t * 0.13).sin() * 6.0 + (t * 0.37).cos() * 2.0;
+        let prefill = 1240.0 + (t * 0.09).cos() * 210.0 + (t * 0.29).sin() * 70.0;
+        let pcie = 2.8 + (t * 0.17).sin() * 0.6;
+
+        push_capped(&mut self.decode, decode);
+        push_capped(&mut self.prefill, prefill);
+        push_capped(&mut self.pcie_history, pcie);
+
+        self.pcie_mbps = pcie;
+        self.requests = self.requests.saturating_add((tick % 7 == 0) as u64);
+        self.input_tokens = self
+            .input_tokens
+            .saturating_add(if tick % 7 == 0 { 68 } else { 0 });
+        self.output_tokens = self
+            .output_tokens
+            .saturating_add(if tick % 7 == 0 { 21 } else { 0 });
+        self.cached_tokens = self
+            .cached_tokens
+            .saturating_add(if tick % 7 == 0 { 12 } else { 0 });
+        self.sample_age_secs = 0;
+    }
+
+    pub fn reset(&mut self) {
+        self.requests = 0;
+        self.input_tokens = 0;
+        self.output_tokens = 0;
+        self.cached_tokens = 0;
+    }
+}
+
+fn push_capped(queue: &mut VecDeque<f32>, value: f32) {
+    if queue.len() >= 120 {
+        queue.pop_front();
+    }
+    queue.push_back(value);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineState {
+    Active,
+    Update,
+    Retained,
+}
+
+#[derive(Debug, Clone)]
+pub struct EngineVersion {
+    pub raw: String,
+    pub version: String,
+    pub state: EngineState,
+    pub detail: String,
+    pub note: String,
+    pub size: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EngineFamily {
+    pub name: String,
+    pub component: String,
+    pub description: String,
+    pub badge: Option<String>,
+    pub versions: Vec<EngineVersion>,
+    pub used_by: usize,
+    pub shared: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub locale: Locale,
+    pub setup_done: bool,
+    pub window_width: f32,
+    pub window_height: f32,
+    pub model_dir: String,
+    pub engine_dir: String,
+    pub proxy: String,
+    pub update_source: String,
+    pub tray: bool,
+    pub autostart: bool,
+    pub close_to_tray: bool,
+    pub auto_update: bool,
+    pub auto_delete_old: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::defaults()
+    }
+}
+
+impl Settings {
+    pub fn defaults() -> Self {
+        let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users".to_owned());
+        let local =
+            std::env::var("LOCALAPPDATA").unwrap_or_else(|_| format!("{home}\\AppData\\Local"));
+        Self {
+            locale: Locale::Zh,
+            setup_done: false,
+            window_width: 1280.0,
+            window_height: 800.0,
+            model_dir: format!("{home}\\Models\\Strata"),
+            engine_dir: format!("{local}\\Strata\\components"),
+            proxy: String::new(),
+            update_source: "https://github.com/Niko1221/Strata/releases".to_owned(),
+            tray: true,
+            autostart: false,
+            close_to_tray: true,
+            auto_update: true,
+            auto_delete_old: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogLevel {
+    Info,
+    Warn,
+    Ok,
+    Error,
+    Ready,
+    Command,
+}
+
+#[derive(Debug, Clone)]
+pub struct LogLine {
+    pub time: String,
+    pub level: LogLevel,
+    pub text: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Setup {
+    pub model_dir: String,
+    pub engine_dir: String,
+}
+
+impl Setup {
+    pub fn from_settings(settings: &Settings) -> Self {
+        Self {
+            model_dir: settings.model_dir.clone(),
+            engine_dir: settings.engine_dir.clone(),
+        }
+    }
+}
+
+pub fn fmt_duration(secs: u64) -> String {
+    format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
+pub fn fmt_int(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, ch) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub fn fmt_gb(value: f32) -> String {
+    format!("{value:.1}")
+}
+
+pub fn default_profiles() -> Vec<Profile> {
+    let mut default = Profile::new(1, "default", "Qwen3-8B", "Q4_K_M", 32, "8080", Scope::Local);
+    default.user_args.push(ArgPair {
+        key: "--no-mmap".to_owned(),
+        value: String::new(),
+    });
+
+    let mut coder = Profile::new(
+        2,
+        "coder",
+        "Qwen2.5 Coder 7B",
+        "Q5_K_M",
+        32,
+        "8081",
+        Scope::Local,
+    );
+    coder.dirty = true;
+
+    let gemma = Profile::new(3, "gemma-lan", "Gemma 3 4B", "Q8_0", 16, "8082", Scope::Lan);
+
+    vec![default, coder, gemma]
+}
+
+pub fn default_engines() -> Vec<EngineFamily> {
+    vec![
+        EngineFamily {
+            name: "Qwen 及通用模型".to_owned(),
+            component: "strata-engine".to_owned(),
+            description:
+                "供 Qwen3.8-Flash-Next、Qwen3.6-35B-A3B 等共用；更新与回滚只作用于这一个族。"
+                    .to_owned(),
+            badge: Some("已激活 · v0.1.74 · CUDA 12".to_owned()),
+            versions: vec![
+                EngineVersion {
+                    raw: "0.1.75".to_owned(),
+                    version: "v0.1.75".to_owned(),
+                    state: EngineState::Update,
+                    detail: "CUDA 12 · sm_80+".to_owned(),
+                    note: "下载 824 MB · 更新前需停止当前服务 · 更新后保留 v0.1.74 以便回滚"
+                        .to_owned(),
+                    size: "824 MB".to_owned(),
+                },
+                EngineVersion {
+                    raw: "0.1.74".to_owned(),
+                    version: "v0.1.74".to_owned(),
+                    state: EngineState::Active,
+                    detail: "CUDA 12 · sm_80+".to_owned(),
+                    note: "当前正在使用 · 签名与文件校验通过 · 正在使用的引擎不可删除".to_owned(),
+                    size: "801 MB".to_owned(),
+                },
+                EngineVersion {
+                    raw: "0.1.73".to_owned(),
+                    version: "v0.1.73".to_owned(),
+                    state: EngineState::Retained,
+                    detail: "CUDA 12 · sm_80+".to_owned(),
+                    note: "上一个可用版本 · 801 MB · 回滚后仍保留 v0.1.74".to_owned(),
+                    size: "801 MB".to_owned(),
+                },
+            ],
+            used_by: 3,
+            shared: true,
+        },
+        EngineFamily {
+            name: "Qwen4-35B-A3B 专属引擎".to_owned(),
+            component: "strata-q4-lite".to_owned(),
+            description:
+                "供 qwen4exp_q4_lite 几何的 Qwen4-35B-A3B 使用；装在 components\\shapes\\q4_lite\\engine\\，与通用引擎互不替换。"
+                    .to_owned(),
+            badge: Some("已激活 · v0.1.77 · CUDA 12".to_owned()),
+            versions: vec![
+                EngineVersion {
+                    raw: "0.1.77".to_owned(),
+                    version: "v0.1.77".to_owned(),
+                    state: EngineState::Active,
+                    detail: "CUDA 12 · sm_89+".to_owned(),
+                    note: "当前正在使用 · 模型首次启动时下载 · 签名与文件校验通过".to_owned(),
+                    size: "1.2 GB".to_owned(),
+                },
+                EngineVersion {
+                    raw: "0.1.75.1".to_owned(),
+                    version: "v0.1.75.1".to_owned(),
+                    state: EngineState::Retained,
+                    detail: "CUDA 12 · sm_89+".to_owned(),
+                    note: "上一个可用版本 · 1.2 GB · 只影响使用该几何的模型".to_owned(),
+                    size: "1.2 GB".to_owned(),
+                },
+            ],
+            used_by: 1,
+            shared: false,
+        },
+    ]
+}
+
+pub fn default_logs() -> Vec<LogLine> {
+    let lines = [
+        (
+            "10:41:55",
+            LogLevel::Info,
+            "runtime started · pid 18420 · runtime\\current\\strata.exe",
+        ),
+        (
+            "10:41:58",
+            LogLevel::Info,
+            "update check · no newer CLI or engine for this computer",
+        ),
+        (
+            "10:42:09",
+            LogLevel::Info,
+            "serve · profile default · parallel 4 · host 127.0.0.1 · port 8080",
+        ),
+        (
+            "10:42:12",
+            LogLevel::Warn,
+            "draft layer not found; starting without MTP",
+        ),
+        (
+            "10:42:15",
+            LogLevel::Info,
+            "engine verified · strata-engine v0.1.74 · CUDA 12 · signature and hashes ok",
+        ),
+        (
+            "10:42:17",
+            LogLevel::Info,
+            "model loaded in 4.2 s · Qwen3-8B · Q4_K_M · context 32768",
+        ),
+        (
+            "10:42:18",
+            LogLevel::Ready,
+            "service listening at http://127.0.0.1:8080/v1",
+        ),
+        (
+            "10:42:20",
+            LogLevel::Command,
+            "$ strata status --profile default",
+        ),
+        (
+            "",
+            LogLevel::Command,
+            "state=ready  port=8080  model=qwen3-8b  uptime=01:24:16",
+        ),
+    ];
+
+    lines
+        .into_iter()
+        .map(|(time, level, text)| LogLine {
+            time: time.to_owned(),
+            level,
+            text: text.to_owned(),
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone)]
+pub struct DiscoveredModel {
+    pub id: String,
+    pub name: String,
+    pub source_config: String,
+    pub context_tokens: Option<u32>,
+    pub aliases: String,
+    pub api_key: String,
+    pub drafting: Drafting,
+    pub model_id: String,
+    pub model_root: Option<String>,
+}
+
+pub fn profile_id_for(model: &str) -> String {
+    let mut out = String::from("baseui-");
+    let mut last_dash = false;
+    for ch in model.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && out.len() > 7 {
+            out.push('-');
+            last_dash = true;
+        }
+        if out.len() >= 56 {
+            break;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out == "baseui-" {
+        out.push_str("profile");
+    }
+    out
+}
