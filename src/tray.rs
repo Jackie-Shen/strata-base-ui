@@ -33,6 +33,14 @@ pub fn start() -> bool {
         return true;
     }
 
+    // 低完整性进程（例如程序被安全软件解压到带 Low 标签的目录）无法向
+    // Explorer 注册托盘图标，继续尝试只会得到一个不可见的窗口。这里直接
+    // 判定托盘不可用，界面就不会把窗口藏到“找不回来”的托盘里。
+    if low_integrity() {
+        eprintln!("tray disabled: process integrity level is low");
+        return false;
+    }
+
     let (ready_tx, ready_rx) = channel::<bool>();
     let thread = std::thread::Builder::new()
         .name("strata-tray".to_owned())
@@ -74,12 +82,10 @@ pub fn start() -> bool {
                 }
             };
 
-            // Windows 上 build() 成功只代表建好了托盘窗口。用实际的 Shell
-            // 更新结果确认图标已注册；溢出区里的图标也能通过此检查。
+            // build() 已经通过 NIM_ADD 注册图标；这里的 NIM_MODIFY 仅用于刷新
+            // tooltip，失败不能当作注册失败，否则会把刚建好的图标一起丢掉。
             if let Err(error) = tray.set_tooltip(Some(TOOLTIP)) {
-                let _ = ready_tx.send(false);
-                eprintln!("tray registration: {error}");
-                return;
+                eprintln!("tray tooltip: {error}");
             }
 
             if ready_tx.send(true).is_err() {
@@ -164,6 +170,76 @@ pub fn subscription() -> iced::Subscription<Action> {
 fn make_icon() -> Result<Icon, String> {
     const SIZE: u32 = 32;
     Icon::from_rgba(crate::icons::mark_rgba(SIZE), SIZE, SIZE).map_err(|error| error.to_string())
+}
+
+/// 当前进程是否运行在 Low 完整性级别。
+///
+/// Windows 会把低完整性进程对 Explorer 的 `Shell_NotifyIcon` 调用以
+/// `ERROR_ACCESS_DENIED` 拒绝，因此这类进程无法注册任何托盘图标。
+pub fn low_integrity() -> bool {
+    integrity_is_low()
+}
+
+#[cfg(windows)]
+fn integrity_is_low() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Security::{
+        GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TOKEN_MANDATORY_LABEL,
+        TOKEN_QUERY, TokenIntegrityLevel,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    const MEDIUM_RID: u32 = 0x2000;
+
+    unsafe {
+        let mut token = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+
+        // TokenIntegrityLevel 的数据是 TOKEN_MANDATORY_LABEL + 内联 SID，
+        // 因此先查询所需长度，再按长度分配缓冲。
+        let mut size = 0;
+        let _ = GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            std::ptr::null_mut(),
+            0,
+            &mut size,
+        );
+        if size < std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32 {
+            let _ = CloseHandle(token);
+            return false;
+        }
+        let mut buffer = vec![0u8; size as usize];
+        let ok = GetTokenInformation(
+            token,
+            TokenIntegrityLevel,
+            buffer.as_mut_ptr() as *mut _,
+            size,
+            &mut size,
+        );
+        let _ = CloseHandle(token);
+        if ok == 0 {
+            return false;
+        }
+
+        let label = &*(buffer.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+        if label.Label.Sid.is_null() {
+            return false;
+        }
+        let count = *GetSidSubAuthorityCount(label.Label.Sid);
+        if count == 0 {
+            return false;
+        }
+        let rid = *GetSidSubAuthority(label.Label.Sid, u32::from(count - 1));
+        rid < MEDIUM_RID
+    }
+}
+
+#[cfg(not(windows))]
+fn integrity_is_low() -> bool {
+    false
 }
 
 /// 让 Windows 11 把托盘图标放进任务栏托盘区，而不是默认的 ^ 溢出区。

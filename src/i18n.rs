@@ -348,6 +348,7 @@ strings! {
 
     toast_copied: "已复制到剪贴板" / "Copied to clipboard",
     toast_tray_unavailable: "系统托盘不可用，无法最小化到托盘" / "System tray unavailable; cannot minimize to tray",
+    toast_tray_low_integrity: "程序位于低完整性目录，系统托盘不可用；请移到普通目录后重启" / "The app runs from a low-integrity folder, so the tray is unavailable; move it to a normal folder and restart",
     toast_quitting: "正在停止服务并退出…" / "Stopping the service and quitting…",
     toast_saved: "配置已保存" / "Profile saved",
     toast_started: "已提交启动请求" / "Start requested",

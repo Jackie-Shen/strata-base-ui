@@ -524,6 +524,17 @@ impl App {
             downloads_in_flight: false,
         };
 
+        // 低完整性目录（常见于安全软件解压出的程序）无法注册托盘图标。
+        // 明确告知用户原因，避免窗口行为看起来像“托盘坏了”。
+        if !tray_active && tray::low_integrity() {
+            app.log(
+                LogLevel::Warn,
+                "system tray unavailable: app runs from a low integrity folder",
+            );
+            let hint = app.lang().toast_tray_low_integrity();
+            app.toast(hint);
+        }
+
         // 截图/联调辅助：STRATA_TASK=running|all 预置任务卡片。
         match dev_env("STRATA_TASK").as_deref() {
             Some("running") => {
