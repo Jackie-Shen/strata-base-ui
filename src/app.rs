@@ -1,6 +1,8 @@
 //! 应用状态机与消息调度。UI 只发意图、读取快照。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iced::{Task, window};
@@ -110,7 +112,8 @@ pub enum Message {
     CheckSpace,
     RefreshEngines,
     BeginDownload,
-    DownloadProgress(DownloadEvent),
+    CancelDownload,
+    DownloadProgress(u64, DownloadEvent),
     CheckUpdates,
     InstallUpdate,
     UpdateChecked(Result<serde_json::Value, String>),
@@ -192,6 +195,7 @@ pub enum StepState {
     Running,
     Done,
     Failed,
+    Stopped,
 }
 
 #[derive(Debug, Clone)]
@@ -205,6 +209,7 @@ pub enum DownloadState {
     Running,
     Done,
     Failed,
+    Stopped,
 }
 
 /// 下载弹窗的状态：模型 / 预测草稿 / 引擎的分步进度。
@@ -212,6 +217,8 @@ pub enum DownloadState {
 pub struct DownloadJob {
     /// 发起下载时选中的配置 id（稳定，不随删除/重排变化）。
     pub profile_id: u64,
+    /// 本次下载的序号：用来丢弃停止后旧任务迟到的进度事件。
+    pub seq: u64,
     pub title: String,
     pub target: DownloadTarget,
     pub steps: Vec<DownloadStep>,
@@ -239,6 +246,50 @@ pub enum DownloadEvent {
     },
 }
 
+/// 正在运行的下载安装器的控制句柄：停止按钮和退出应用都通过它结束整棵进程树。
+#[derive(Default)]
+struct DownloadControl {
+    cancelled: AtomicBool,
+    job: Mutex<Option<Arc<platform::ProcessJob>>>,
+    pid: Mutex<Option<u32>>,
+}
+
+impl DownloadControl {
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn bind_job(&self, job: Arc<platform::ProcessJob>) {
+        if let Ok(mut slot) = self.job.lock() {
+            *slot = Some(job);
+        }
+    }
+
+    fn set_pid(&self, pid: Option<u32>) {
+        if let Ok(mut slot) = self.pid.lock() {
+            *slot = pid;
+        }
+    }
+
+    fn clear(&self) {
+        if let Ok(mut slot) = self.job.lock() {
+            *slot = None;
+        }
+        self.set_pid(None);
+    }
+
+    /// 立即停止：优先结束 Job（连同所有派生下载进程），Job 不可用时退回 taskkill 进程树。
+    fn stop(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        let job = self.job.lock().ok().and_then(|slot| slot.clone());
+        if let Some(job) = job {
+            job.terminate();
+        } else if let Some(pid) = self.pid.lock().ok().and_then(|slot| *slot) {
+            platform::kill_process_tree(pid);
+        }
+    }
+}
+
 pub struct App {
     pub page: Page,
     pub locale: Locale,
@@ -258,6 +309,8 @@ pub struct App {
     pub logs: Vec<LogLine>,
     pub dialog: Option<Dialog>,
     pub download: Option<DownloadJob>,
+    download_control: Option<Arc<DownloadControl>>,
+    download_seq: u64,
     pub toast: Option<(String, Instant)>,
     demo_tick: u64,
     pub pending_start: Option<usize>,
@@ -416,6 +469,8 @@ impl App {
             logs: Vec::new(),
             dialog,
             download: None,
+            download_control: None,
+            download_seq: 0,
             toast: None,
             demo_tick: 0,
             pending_start: None,
@@ -833,9 +888,14 @@ impl App {
             LogLevel::Info,
             format!("download requested · {} / {}", target.family, target.model),
         );
+        self.download_seq = self.download_seq.wrapping_add(1);
+        let seq = self.download_seq;
+        let control = Arc::new(DownloadControl::default());
+        self.download_control = Some(control.clone());
         let prepare = self.lang().download_stage_prepare().to_owned();
         self.download = Some(DownloadJob {
             profile_id,
+            seq,
             title,
             target: target.clone(),
             steps: vec![DownloadStep {
@@ -852,17 +912,37 @@ impl App {
         let options = self.long_options();
         let draft_stage = self.lang().download_stage_draft().to_owned();
         Task::run(
-            download_stream(cli, options, target, drafting, draft_stage),
-            Message::DownloadProgress,
+            download_stream(cli, options, target, drafting, draft_stage, control),
+            move |event| Message::DownloadProgress(seq, event),
         )
     }
 
-    fn apply_download_event(&mut self, event: DownloadEvent) -> Task<Message> {
+    /// 停止按钮：先结束下载进程树，再把弹窗切到「已停止」，后续迟到事件按序号丢弃。
+    fn cancel_download(&mut self) -> Task<Message> {
+        if let Some(control) = &self.download_control {
+            control.stop();
+        }
+        if let Some(job) = self.download.as_mut() {
+            if job.state == DownloadState::Running {
+                for step in &mut job.steps {
+                    if step.state == StepState::Running {
+                        step.state = StepState::Stopped;
+                    }
+                }
+                job.state = DownloadState::Stopped;
+                job.progress = None;
+                self.log(LogLevel::Warn, "download stopped by user".to_owned());
+            }
+        }
+        Task::none()
+    }
+
+    fn apply_download_event(&mut self, seq: u64, event: DownloadEvent) -> Task<Message> {
         let Some(job) = self.download.as_mut() else {
             return Task::none();
         };
-        // 已经结束后还可能收到被放弃的 stderr 转发任务发来的迟到事件；不要再改弹窗。
-        if job.state != DownloadState::Running {
+        // 已经结束后还可能收到被放弃的 stderr 转发任务或旧任务发来的迟到事件。
+        if job.seq != seq || job.state != DownloadState::Running {
             return Task::none();
         }
         match event {
@@ -2801,7 +2881,8 @@ impl App {
                 Task::batch([self.load_remote(), self.poll_service_status(true)])
             }
             Message::BeginDownload => self.start_download(),
-            Message::DownloadProgress(event) => self.apply_download_event(event),
+            Message::CancelDownload => self.cancel_download(),
+            Message::DownloadProgress(seq, event) => self.apply_download_event(seq, event),
             Message::CheckUpdates => {
                 if self.checking_updates {
                     return Task::none();
@@ -3249,6 +3330,14 @@ impl App {
                 }
             }
             Message::WindowClose(id) => {
+                // 有下载在进行时，关闭窗口先停止下载；否则隐藏到托盘后下载会在后台悄悄继续。
+                if self
+                    .download
+                    .as_ref()
+                    .is_some_and(|job| job.state == DownloadState::Running)
+                {
+                    let _ = self.cancel_download();
+                }
                 if self.settings.close_to_tray && self.tray_active {
                     self.persist();
                     self.window_visible = false;
@@ -3259,6 +3348,10 @@ impl App {
             }
             Message::RequestQuit => {
                 self.persist();
+                // 退出应用时一并结束下载进程树，避免界面关闭后安装器继续在后台下载。
+                if let Some(control) = &self.download_control {
+                    control.stop();
+                }
                 if self.cli.is_some() && self.phase.is_ready() {
                     self.log(LogLevel::Info, "quit requested · stopping owned instance");
                     self.phase = ServicePhase::Stopping;
@@ -3285,7 +3378,12 @@ impl App {
                 }
                 iced::exit()
             }
-            Message::QuitAfterStop => iced::exit(),
+            Message::QuitAfterStop => {
+                if let Some(control) = &self.download_control {
+                    control.stop();
+                }
+                iced::exit()
+            }
             Message::TrayAction(action) => match action {
                 tray::Action::Show => {
                     platform::show_main_window();
@@ -3575,16 +3673,23 @@ fn download_stream(
     target: DownloadTarget,
     drafting: Drafting,
     draft_stage: String,
+    control: Arc<DownloadControl>,
 ) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
     tokio::spawn(async move {
-        let (ok, mut message) =
-            run_installer_jsonl(cli.install(&target.family, &target.model, &options), &tx).await;
-        if ok && drafting != Drafting::Off {
+        let (ok, mut message) = run_installer_jsonl(
+            cli.install(&target.family, &target.model, &options),
+            &tx,
+            &control,
+        )
+        .await;
+        // 用户点了停止：不再继续下载预测草稿，也不再改写弹窗状态。
+        if ok && !control.is_cancelled() && drafting != Drafting::Off {
             let _ = tx.send(DownloadEvent::Step(draft_stage));
             let (draft_ok, draft_message) = run_installer_jsonl(
                 cli.drafting_fetch(&target.family, &target.model, drafting.cli_mode(), &options),
                 &tx,
+                &control,
             )
             .await;
             if !draft_ok {
@@ -3609,6 +3714,7 @@ fn download_stream(
 async fn run_installer_jsonl(
     mut command: tokio::process::Command,
     tx: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
+    control: &Arc<DownloadControl>,
 ) -> (bool, String) {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -3621,6 +3727,22 @@ async fn run_installer_jsonl(
             return (false, format!("无法启动安装器：{error}"));
         }
     };
+
+    // 把安装器及其后续派生的下载进程放进 App 的 Job；这样点停止或退出应用都能整树结束。
+    let job = platform::ProcessJob::new().map(Arc::new);
+    if let Some(job) = &job {
+        if job.assign(&child) {
+            control.bind_job(job.clone());
+        }
+    }
+    control.set_pid(child.id());
+    if control.is_cancelled() {
+        if let Some(job) = &job {
+            job.terminate();
+        } else if let Some(pid) = child.id() {
+            platform::kill_process_tree(pid);
+        }
+    }
 
     // 安装器把人类可读的行写到 stderr（JSONL 在 stdout）。引擎组件准备等步骤没有
     // 字节进度事件，转发其中的下载说明，让弹窗至少显示当前在做什么。
@@ -3734,6 +3856,9 @@ async fn run_installer_jsonl(
             task.abort();
         }
     }
+
+    // 安装器已退出（正常或停止）；清掉句柄，Job 关闭时顺手收掉任何残留的派生下载进程。
+    control.clear();
 
     if !success {
         ok = false;

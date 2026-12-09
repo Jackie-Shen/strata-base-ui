@@ -21,7 +21,7 @@ use crate::i18n::Locale;
 use crate::model::{EngineState, Page, Scope, Tone};
 use crate::{icons, theme};
 
-use components::{badge, dot, secondary, small};
+use components::{badge, danger, dot, secondary, small};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let workspace = column![
@@ -810,6 +810,7 @@ fn download_dialog(app: &App) -> Element<'_, Message> {
             StepState::Done => (theme::ACCENT, "✓"),
             StepState::Running => (theme::BLUE, "•"),
             StepState::Failed => (theme::DANGER, "!"),
+            StepState::Stopped => (theme::MUTED, "■"),
         };
         steps = steps.push(
             row![
@@ -893,6 +894,7 @@ fn download_dialog(app: &App) -> Element<'_, Message> {
         DownloadState::Running => Some((lang.download_running(), theme::MUTED)),
         DownloadState::Done => Some((lang.download_done(), theme::ACCENT)),
         DownloadState::Failed => Some((lang.download_failed(), theme::WARNING)),
+        DownloadState::Stopped => Some((lang.download_stopped(), theme::WARNING)),
     };
     if let Some((status, color)) = status {
         body = body.push(text(status).size(11.5).color(color));
@@ -907,7 +909,15 @@ fn download_dialog(app: &App) -> Element<'_, Message> {
         );
     }
 
-    if job.state != DownloadState::Running {
+    if job.state == DownloadState::Running {
+        body = body.push(
+            row![
+                Space::new().width(Length::Fill),
+                danger(lang.action_stop_download(), Message::CancelDownload),
+            ]
+            .align_y(Alignment::Center),
+        );
+    } else {
         body = body.push(
             row![
                 Space::new().width(Length::Fill),

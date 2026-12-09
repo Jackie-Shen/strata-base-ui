@@ -202,6 +202,8 @@ strings! {
     download_running: "正在下载…" / "Downloading…",
     download_done: "下载完成，可以启动服务。" / "Download complete. You can start the service.",
     download_failed: "下载未完成，请检查网络后重试。" / "Download did not finish. Check the connection and try again.",
+    download_stopped: "已停止下载；已下载的部分会保留，可稍后重新下载。" / "Download stopped. Partial files are kept; you can download again later.",
+    action_stop_download: "停止下载" / "Stop download",
     download_stage_prepare: "准备下载" / "Preparing",
     download_stage_draft: "预测草稿" / "Drafting",
     relocate: "重新定位" / "Relocate",

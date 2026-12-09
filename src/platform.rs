@@ -225,6 +225,116 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// 下载安装器的进程 Job：把安装器及其派生的下载进程绑成一组。
+///
+/// 设置了 `KILL_ON_JOB_CLOSE`，所以应用正常退出或崩溃时，最后一个句柄由系统关闭，
+/// 整棵下载进程树会一起结束，不再出现「界面关了但后台还在下」的情况。
+#[cfg(windows)]
+pub struct ProcessJob {
+    handle: windows_sys::Win32::Foundation::HANDLE,
+}
+
+#[cfg(windows)]
+// SAFETY: Job 句柄可以被任意线程用于 TerminateJobObject/CloseHandle，句柄生命周期由 Arc 保证。
+unsafe impl Send for ProcessJob {}
+#[cfg(windows)]
+unsafe impl Sync for ProcessJob {}
+
+#[cfg(windows)]
+impl ProcessJob {
+    pub fn new() -> Option<Self> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::JobObjects::{
+            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            SetInformationJobObject,
+        };
+        unsafe {
+            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if handle.is_null() {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                handle,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                CloseHandle(handle);
+                return None;
+            }
+            Some(Self { handle })
+        }
+    }
+
+    /// 把安装器进程放进 Job；成功时它启动的所有子进程也自动归入同一 Job。
+    pub fn assign(&self, child: &tokio::process::Child) -> bool {
+        child
+            .raw_handle()
+            .is_some_and(|raw| self.assign_raw(raw as windows_sys::Win32::Foundation::HANDLE))
+    }
+
+    fn assign_raw(&self, raw: windows_sys::Win32::Foundation::HANDLE) -> bool {
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+        unsafe { AssignProcessToJobObject(self.handle, raw) != 0 }
+    }
+
+    pub fn terminate(&self) {
+        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
+        unsafe {
+            TerminateJobObject(self.handle, 1);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for ProcessJob {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        unsafe {
+            CloseHandle(self.handle);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub struct ProcessJob;
+
+#[cfg(not(windows))]
+impl ProcessJob {
+    pub fn new() -> Option<Self> {
+        None
+    }
+
+    pub fn assign(&self, _child: &tokio::process::Child) -> bool {
+        false
+    }
+
+    pub fn terminate(&self) {}
+}
+
+/// Job 不可用时的兜底：按进程树强制结束下载器。
+pub fn kill_process_tree(pid: u32) {
+    let pid = pid.to_string();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid, "/T", "/F"])
+            .creation_flags(0x0800_0000)
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid])
+            .status();
+    }
+}
+
 /// 本机首选 IPv4 地址；用 UDP connect 仅让系统选路，不发送任何数据。
 pub fn lan_ipv4() -> Option<String> {
     let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
@@ -240,6 +350,43 @@ pub fn lan_ipv4() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn closing_process_job_kills_its_child() {
+        use std::os::windows::io::AsRawHandle;
+
+        let job = super::ProcessJob::new().expect("create job");
+        let mut child = std::process::Command::new("cmd")
+            .args(["/c", "ping", "-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn child");
+        assert!(
+            job.assign_raw(child.as_raw_handle() as _),
+            "assign child to job"
+        );
+
+        // 应用退出时最后一个 Job 句柄会被系统关闭；KILL_ON_JOB_CLOSE 应顺带结束下载进程。
+        drop(job);
+        let started = std::time::Instant::now();
+        let deadline = started + std::time::Duration::from_secs(5);
+        loop {
+            if child.try_wait().expect("try_wait").is_some() {
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                panic!("child survived the job close");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(5),
+            "the child should stop as soon as the job closes"
+        );
+    }
+
     #[test]
     fn autostart_roundtrip() {
         // 测试会写真实 HKCU；结束后必须恢复原值，不能把用户的自启项留成测试 exe。
