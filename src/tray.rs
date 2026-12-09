@@ -160,28 +160,7 @@ pub fn subscription() -> iced::Subscription<Action> {
 
 fn make_icon() -> Result<Icon, String> {
     const SIZE: u32 = 32;
-    let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let dx = (x as i32 - 16).abs();
-            let dy = (y as i32 - 16).abs();
-            let inside = dx * 3 + dy * 4 <= 42;
-            let edge = (dx * 3 + dy * 4) > 34;
-            let index = ((y * SIZE + x) * 4) as usize;
-            if inside {
-                let (r, g, b) = if edge {
-                    (0x6F, 0xB9, 0x8F)
-                } else {
-                    (0x94, 0xE8, 0xBB)
-                };
-                rgba[index] = r;
-                rgba[index + 1] = g;
-                rgba[index + 2] = b;
-                rgba[index + 3] = 255;
-            }
-        }
-    }
-    Icon::from_rgba(rgba, SIZE, SIZE).map_err(|error| error.to_string())
+    Icon::from_rgba(crate::icons::mark_rgba(SIZE), SIZE, SIZE).map_err(|error| error.to_string())
 }
 
 fn pump_messages() {

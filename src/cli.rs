@@ -25,6 +25,10 @@ pub struct RunOptions {
     pub timeout: Duration,
     pub feed: Option<String>,
     pub components_dir: Option<String>,
+    /// `strata-*.json` 所在目录；`models list` 用它替代 CLI 的自动发现。
+    pub install_dir: Option<String>,
+    /// 便携数据根目录：设置后所有 Strata 状态都落在它下面。
+    pub data_root: Option<String>,
     pub proxy: Option<String>,
     pub api_key: Option<String>,
 }
@@ -35,6 +39,8 @@ impl Default for RunOptions {
             timeout: Duration::from_secs(45),
             feed: None,
             components_dir: None,
+            install_dir: None,
+            data_root: None,
             proxy: None,
             api_key: None,
         }
@@ -73,39 +79,26 @@ pub struct Candidate {
 }
 
 /// 同步发现候选入口；版本探针在启动时异步执行。
-pub fn discover() -> Option<Candidate> {
+/// `portable_root` 指向便携数据根目录（其下应有 `components/`），优先于系统默认位置。
+pub fn discover(portable_root: Option<&Path>) -> Option<Candidate> {
     let mut candidates: Vec<Candidate> = Vec::new();
 
     if let Ok(explicit) = std::env::var("STRATA_CLI") {
         candidates.extend(candidate_from_path(Path::new(&explicit)));
     }
 
+    if let Some(root) = portable_root {
+        candidates.extend(candidates_from_store(&root.join("components")));
+        for rel in ["bin\\strata.cmd", "strata.exe"] {
+            candidates.extend(candidate_from_path(&root.join(rel)));
+        }
+    }
+
     let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
     if !local.is_empty() {
-        let control = PathBuf::from(&local)
-            .join("Strata")
-            .join("components")
-            .join("control");
-        if let Ok(bytes) = std::fs::read(control.join("active.json")) {
-            if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-                if let Some(folder) = value.get("folder").and_then(Value::as_str) {
-                    candidates.extend(candidate_from_control_root(&control.join(folder)));
-                }
-            }
-        }
-
-        if let Ok(entries) = std::fs::read_dir(&control) {
-            let mut dirs: Vec<PathBuf> = entries
-                .flatten()
-                .map(|entry| entry.path())
-                .filter(|path| path.is_dir())
-                .collect();
-            dirs.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
-            for dir in dirs {
-                candidates.extend(candidate_from_control_root(&dir));
-            }
-        }
-
+        candidates.extend(candidates_from_store(
+            &PathBuf::from(&local).join("Strata").join("components"),
+        ));
         for rel in ["Strata\\bin\\strata.cmd", "Programs\\Strata\\strata.exe"] {
             candidates.extend(candidate_from_path(&PathBuf::from(&local).join(rel)));
         }
@@ -116,6 +109,31 @@ pub fn discover() -> Option<Candidate> {
     }
 
     candidates.into_iter().next()
+}
+
+fn candidates_from_store(components: &Path) -> Vec<Candidate> {
+    let mut out = Vec::new();
+    let control = components.join("control");
+    if let Ok(bytes) = std::fs::read(control.join("active.json")) {
+        if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
+            if let Some(folder) = value.get("folder").and_then(Value::as_str) {
+                out.extend(candidate_from_control_root(&control.join(folder)));
+            }
+        }
+    }
+
+    if let Ok(entries) = std::fs::read_dir(&control) {
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        dirs.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+        for dir in dirs {
+            out.extend(candidate_from_control_root(&dir));
+        }
+    }
+    out
 }
 
 fn candidate_from_path(path: &Path) -> Option<Candidate> {
@@ -192,14 +210,8 @@ impl Cli {
         Some(cli)
     }
 
-    fn command(&self, options: &RunOptions) -> Command {
-        let mut command = if let Some(script) = &self.script {
-            let mut command = Command::new(&self.program);
-            command.arg(script);
-            command
-        } else {
-            Command::new(&self.program)
-        };
+    fn interpreter_command(&self, options: &RunOptions) -> Command {
+        let mut command = Command::new(&self.program);
 
         command.current_dir(&self.root);
         command.env("PYTHONUTF8", "1");
@@ -207,6 +219,32 @@ impl Cli {
         command.env_remove("PYTHONHOME");
         command.env_remove("PYTHONPATH");
         command.env_remove("STRATA_COMPONENTS_DIR");
+        command.env_remove("STRATA_INSTALL_DIR");
+        command.env_remove("STRATA_PROFILE_DIR");
+        command.env_remove("STRATA_RUNTIME_DIR");
+        command.env_remove("STRATA_SETTINGS_FILE");
+        // 便携模式：把 Strata 的组件、配置、profiles、运行时和状态全部收进 data_root。
+        if let Some(root) = options
+            .data_root
+            .as_deref()
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty())
+        {
+            let root = Path::new(root);
+            command.env("STRATA_COMPONENTS_DIR", root.join("components"));
+            command.env("STRATA_INSTALL_DIR", root.join("install"));
+            command.env("STRATA_PROFILE_DIR", root.join("profiles"));
+            command.env("STRATA_RUNTIME_DIR", root.join("runtime"));
+            command.env("STRATA_SETTINGS_FILE", root.join("settings.json"));
+            command.env("LOCALAPPDATA", root.join("state"));
+            // Strata 的 connections / run-defaults.json 在 %APPDATA%\Strata 下。
+            command.env("APPDATA", root.join("roaming"));
+        }
+        if let Some(dir) = &options.install_dir {
+            if !dir.trim().is_empty() {
+                command.env("STRATA_INSTALL_DIR", dir.trim());
+            }
+        }
         if let Some(dir) = &options.components_dir {
             if !dir.trim().is_empty() {
                 command.env("STRATA_COMPONENTS_DIR", dir);
@@ -233,18 +271,34 @@ impl Cli {
         command
     }
 
+    fn command(&self, options: &RunOptions) -> Command {
+        let mut command = self.interpreter_command(options);
+        if let Some(script) = &self.script {
+            command.arg(script);
+        }
+        command
+    }
+
     pub async fn text(&self, args: &[String], options: &RunOptions) -> Result<String, CliError> {
-        let output =
-            tokio::time::timeout(options.timeout, self.command(options).args(args).output())
-                .await
-                .map_err(|_| CliError {
-                    message: format!("CLI 超时（{} 秒）", options.timeout.as_secs()),
-                    code: None,
-                })?
-                .map_err(|error| CliError {
-                    message: format!("无法启动 CLI：{error}"),
-                    code: None,
-                })?;
+        let mut command = self.command(options);
+        self.capture(command.args(args), options).await
+    }
+
+    async fn capture(
+        &self,
+        command: &mut Command,
+        options: &RunOptions,
+    ) -> Result<String, CliError> {
+        let output = tokio::time::timeout(options.timeout, command.output())
+            .await
+            .map_err(|_| CliError {
+                message: format!("CLI 超时（{} 秒）", options.timeout.as_secs()),
+                code: None,
+            })?
+            .map_err(|error| CliError {
+                message: format!("无法启动 CLI：{error}"),
+                code: None,
+            })?;
 
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
@@ -292,16 +346,48 @@ impl Cli {
     }
 
     pub async fn models(&self, options: &RunOptions) -> Result<Value, CliError> {
-        self.json(
-            &[
-                "models".to_owned(),
-                "list".to_owned(),
-                "--output".to_owned(),
-                "json".to_owned(),
-            ],
-            options,
-        )
-        .await
+        let mut args = vec![
+            "models".to_owned(),
+            "list".to_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ];
+        // 指定目录时 CLI 只在该目录找 `strata-*.json`；留空保持 CLI 自己的发现顺序。
+        if let Some(dir) = &options.install_dir {
+            if !dir.trim().is_empty() {
+                args.extend(["--install-dir".to_owned(), dir.trim().to_owned()]);
+            }
+        }
+        self.json(&args, options).await
+    }
+
+    /// Strata 的完整模型目录（setup.py 的 MODELS/FAMILIES，经 `tools/strata_mcp.py` 的 `strata_models`）。
+    pub async fn catalog(&self, options: &RunOptions) -> Result<Value, CliError> {
+        let source = self.root.to_string_lossy().to_string();
+        let root = options
+            .install_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty())
+            .unwrap_or(&source)
+            .to_owned();
+        let tools = self.root.join("tools").to_string_lossy().to_string();
+        let code = format!(
+            "import sys, json\n\
+             sys.path.insert(0, {tools:?})\n\
+             import strata_mcp as m\n\
+             s = m.Strata(root={root:?}, src={source:?})\n\
+             print(json.dumps(m.Tools(s).strata_models(), ensure_ascii=False))"
+        );
+        let mut command = self.interpreter_command(options);
+        let text = self
+            .capture(command.args(["-c", code.as_str()]), options)
+            .await?;
+        let start = text.find(['{', '[']).unwrap_or(0);
+        serde_json::from_str(&text[start..]).map_err(|error| CliError {
+            message: format!("模型目录返回了无法解析的 JSON：{error}"),
+            code: None,
+        })
     }
 
     pub async fn profiles(&self, options: &RunOptions) -> Result<Value, CliError> {
@@ -585,25 +671,6 @@ impl Cli {
             args.extend(["--components-dir".to_owned(), dir.clone()]);
         }
         self.json(&args, options).await
-    }
-
-    pub async fn models_import_plan(
-        &self,
-        path: &str,
-        options: &RunOptions,
-    ) -> Result<Value, CliError> {
-        self.json(
-            &[
-                "models".to_owned(),
-                "import".to_owned(),
-                path.to_owned(),
-                "--plan".to_owned(),
-                "--output".to_owned(),
-                "json".to_owned(),
-            ],
-            options,
-        )
-        .await
     }
 
     pub async fn downloads(&self, options: &RunOptions) -> Result<Value, CliError> {

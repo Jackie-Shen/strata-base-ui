@@ -10,16 +10,16 @@ pub mod settings;
 pub mod setup;
 
 use iced::widget::{
-    Space, button, column, container, opaque, row, scrollable, stack, text, text_input,
+    Space, button, column, container, opaque, progress_bar, row, scrollable, stack, text,
 };
 use iced::{Alignment, Element, Length, Padding};
 
-use crate::app::{App, Dialog, Message, PathTarget};
+use crate::app::{App, Dialog, Message, TaskNotice, TaskProgress, TaskState};
 use crate::i18n::Locale;
-use crate::model::{Page, Scope, Tone};
+use crate::model::{EngineState, Page, Scope, Tone};
 use crate::{icons, theme};
 
-use components::{dot, secondary, small};
+use components::{badge, dot, secondary, small};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let shell = column![
@@ -44,6 +44,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     }
     if let Some((message, _)) = &app.toast {
         layers.push(toast_layer(message));
+    }
+    if !app.tasks.is_empty() {
+        layers.push(tasks_layer(app));
     }
 
     container(stack(layers))
@@ -84,9 +87,23 @@ fn sidebar(app: &App) -> Element<'_, Message> {
     }
 
     let brand = row![
-        iced::widget::svg(iced::widget::svg::Handle::from_memory(icons::LOGO))
-            .width(Length::Fixed(28.0))
-            .height(Length::Fixed(32.0)),
+        container(
+            iced::widget::svg(iced::widget::svg::Handle::from_memory(icons::LOGO))
+                .width(Length::Fixed(26.0))
+                .height(Length::Fixed(29.0)),
+        )
+        .style(|_| container::Style {
+            background: Some(iced::Background::Color(iced::Color::from_rgb8(
+                0x26, 0x3C, 0x38,
+            ))),
+            border: iced::Border {
+                color: iced::Color::from_rgb8(0x42, 0x60, 0x54),
+                width: 1.0,
+                radius: 10.0.into(),
+            },
+            ..container::Style::default()
+        })
+        .padding(6),
         column![
             text(lang.app_name())
                 .size(21.0)
@@ -108,7 +125,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
             brand,
             Space::new().height(Length::Fixed(14.0)),
             nav,
-            Space::new().width(Length::Fill),
+            Space::new().height(Length::Fill),
             components::divider(),
             column![
                 row![
@@ -119,7 +136,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
                 ]
                 .spacing(7)
                 .align_y(Alignment::Center),
-                text(format!("Windows x64 · CLI v{}", app.cli_short_version()))
+                text(format!("Windows x64 · Strata v{}", app.cli_short_version()))
                     .size(10.0)
                     .font(crate::fonts::mono())
                     .color(theme::SOFT),
@@ -196,24 +213,31 @@ fn status_bar(app: &App) -> Element<'_, Message> {
         crate::model::ServicePhase::Unready => lang.service_unready(),
         crate::model::ServicePhase::Unknown => lang.service_unknown(),
     };
+    let page_text = match app.page {
+        Page::Overview => lang.nav_overview(),
+        Page::Models => lang.nav_models(),
+        Page::Engines => lang.nav_engines(),
+        Page::Settings => lang.nav_settings(),
+        Page::Logs => lang.nav_logs(),
+        Page::Setup => lang.nav_setup(),
+    };
 
     container(
         row![
             row![
                 dot(components::tone_color(app.phase.tone())),
-                text(state_text).size(11.0).color(theme::MUTED),
-                text("·").size(11.0).color(theme::SOFT),
-                text(
-                    lang.statusbar_cli()
-                        .replace("0.2.29", &app.cli_short_version())
-                )
-                .size(11.0)
-                .color(theme::SOFT),
+                text(lang.local_workstation())
+                    .size(11.0)
+                    .color(theme::MUTED),
+                text("｜").size(11.0).color(theme::SOFT),
+                text(page_text).size(11.0).color(theme::TEXT),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
             Space::new().width(Length::Fill),
-            text(lang.statusbar_hint()).size(11.0).color(theme::SOFT),
+            text(format!("{state_text} · Windows x64"))
+                .size(11.0)
+                .color(theme::SOFT),
         ]
         .padding(Padding::from([0.0, 14.0]))
         .height(Length::Fill)
@@ -232,7 +256,8 @@ fn dialog_layer(app: &App) -> Element<'_, Message> {
         Dialog::RemoveArg { .. } => confirm_remove_arg_dialog(app),
         Dialog::RemoveProfile => confirm_remove_profile_dialog(app),
         Dialog::RemoveEngine { engine } => confirm_remove_engine_dialog(app, engine),
-        Dialog::ImportGguf => import_dialog(app),
+        Dialog::History => history_dialog(app),
+        Dialog::UpdatePlan => update_plan_dialog(app),
     };
 
     opaque(
@@ -320,8 +345,11 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
         .running_profile()
         .or_else(|| Some(app.selected_profile()))
         .expect("at least one profile");
-    let key = if app.service_api_key.trim().is_empty() {
+    let configured = !app.service_api_key.trim().is_empty();
+    let key = if !configured {
         lang.connect_not_set().to_owned()
+    } else if app.show_key {
+        app.service_api_key.clone()
     } else {
         "sk-••••••••••••".to_owned()
     };
@@ -331,13 +359,12 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
     } else {
         "  -H \"Authorization: Bearer %STRATA_API_KEY%\" ^\n".to_owned()
     };
+    let base_url = app
+        .client_base_url()
+        .unwrap_or_else(|| profile.client_url());
     let sample = format!(
         "curl {} ^\n{}  -H \"Content-Type: application/json\" ^\n  -d \"{{\\\"model\\\":\\\"{}\\\",\\\"messages\\\":[{{\\\"role\\\":\\\"user\\\",\\\"content\\\":\\\"hi\\\"}}]}}\"",
-        format!(
-            "{}/chat/completions",
-            app.client_base_url()
-                .unwrap_or_else(|| profile.client_url())
-        ),
+        format!("{base_url}/chat/completions"),
         auth_line,
         profile.model_id()
     );
@@ -362,18 +389,52 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
         Space::new().height(Length::Fixed(0.0)).into()
     };
 
-    let body = column![
-        components::badge(
-            match app.phase {
-                crate::model::ServicePhase::Ready => lang.service_ready(),
-                crate::model::ServicePhase::Unready => lang.service_unready(),
-                _ => lang.label_unknown(),
+    let status = components::badge(
+        match app.phase {
+            crate::model::ServicePhase::Ready => lang.service_ready(),
+            crate::model::ServicePhase::Unready => lang.service_unready(),
+            crate::model::ServicePhase::Starting => lang.service_starting(),
+            crate::model::ServicePhase::Stopping => lang.service_stopping(),
+            crate::model::ServicePhase::Stopped => lang.service_stopped(),
+            crate::model::ServicePhase::NotConfigured => lang.service_not_configured(),
+            crate::model::ServicePhase::External => lang.service_external(),
+            crate::model::ServicePhase::Unknown => lang.service_unknown(),
+        },
+        app.phase.tone(),
+    );
+    let scope = components::badge(
+        if profile.scope == Scope::Lan {
+            lang.label_lan()
+        } else {
+            lang.label_local_only()
+        },
+        if profile.scope == Scope::Lan {
+            Tone::Warning
+        } else {
+            Tone::Neutral
+        },
+    );
+
+    let key_action = configured.then(|| {
+        small(
+            if app.show_key {
+                lang.connect_hide_key()
+            } else {
+                lang.connect_show_key()
             },
-            match app.phase {
-                crate::model::ServicePhase::Ready => Tone::Success,
-                crate::model::ServicePhase::Unready => Tone::Warning,
-                _ => Tone::Neutral,
-            }
+            Message::ToggleKeyVisibility,
+        )
+    });
+
+    let body = column![
+        row![status, Space::new().width(Length::Fill), scope]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        text(lang.connect_desc()).size(11.5).color(theme::MUTED),
+        conn_row(
+            lang.connect_base_url(),
+            base_url.clone(),
+            Some(small(lang.action_copy(), Message::CopyText(base_url))),
         ),
         conn_row(
             lang.connect_model_id(),
@@ -383,20 +444,8 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
                 Message::CopyText(profile.model_id())
             )),
         ),
-        conn_row(
-            lang.connect_base_url(),
-            app.client_base_url()
-                .unwrap_or_else(|| profile.client_url()),
-            Some(small(
-                lang.action_copy(),
-                Message::CopyText(
-                    app.client_base_url()
-                        .unwrap_or_else(|| profile.client_url()),
-                ),
-            )),
-        ),
         lan_row,
-        conn_row(lang.connect_key(), key, None),
+        conn_row(lang.connect_key(), key, key_action),
         text(lang.connect_sample()).size(11.0).color(theme::SOFT),
         container(
             text(sample.clone())
@@ -497,7 +546,9 @@ fn confirm_remove_engine_dialog<'a>(app: &App, engine: &'a str) -> Element<'a, M
     let lang = app.lang();
     let body = column![
         text(format!(
-            "删除引擎版本 {engine}？正在使用或唯一可回滚的版本会被 CLI 拒绝。"
+            "{} {engine}？{}",
+            lang.delete_old(),
+            lang.remove_engine_body()
         ))
         .size(12.5)
         .color(theme::MUTED),
@@ -513,39 +564,437 @@ fn confirm_remove_engine_dialog<'a>(app: &App, engine: &'a str) -> Element<'a, M
     dialog_card(lang.delete_old(), None, body.into())
 }
 
-fn import_dialog(app: &App) -> Element<'_, Message> {
+fn history_dialog(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let body = column![
-        text(lang.import_body()).size(12.5).color(theme::MUTED),
-        components::field(
-            lang.import_path(),
-            row![
-                text_input("D:\\Models\\Qwen3-8B-Q4_K_M.gguf", &app.import_path)
-                    .on_input(Message::ImportPath)
-                    .padding(8)
-                    .size(12.0)
-                    .font(crate::fonts::mono())
+    let family = app
+        .engines
+        .iter()
+        .find(|family| family.component == "strata-engine")
+        .or_else(|| app.engines.first());
+
+    let mut list = column![].spacing(0);
+    let mut count = 0;
+    if let Some(family) = family {
+        for version in &family.versions {
+            if version.state == EngineState::Update {
+                continue;
+            }
+            if count > 0 {
+                list = list.push(components::divider());
+            }
+            count += 1;
+            let tone = match version.state {
+                EngineState::Active => Tone::Success,
+                _ => Tone::Neutral,
+            };
+            let label = match version.state {
+                EngineState::Active => lang.label_active(),
+                _ => lang.label_retained(),
+            };
+            let actions: Element<'_, Message> = match version.state {
+                EngineState::Active => small(
+                    lang.verify_files(),
+                    Message::VerifyEngine(version.raw.clone()),
+                )
+                .into(),
+                _ => row![
+                    small(
+                        lang.rollback_to(),
+                        Message::UseEngine(version.raw.clone(), family.shared),
+                    ),
+                    small(
+                        lang.delete_old(),
+                        Message::RequestRemoveEngine(version.raw.clone()),
+                    ),
+                ]
+                .spacing(6)
+                .into(),
+            };
+            list = list.push(
+                row![
+                    column![
+                        row![
+                            text(&version.version)
+                                .size(13.0)
+                                .font(crate::fonts::mono())
+                                .color(theme::TEXT),
+                            badge(label, tone),
+                            text(&version.size).size(10.5).color(theme::SOFT),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        text(&version.detail).size(11.0).color(theme::MUTED),
+                    ]
+                    .spacing(3)
                     .width(Length::Fill),
-                small(
-                    lang.action_choose_file(),
-                    Message::PickPath(PathTarget::ImportGguf)
-                ),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        ),
+                    actions,
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center)
+                .padding(Padding::from([8.0, 0.0])),
+            );
+        }
+    }
+
+    // 更新源提供的最新版本（未安装时可直接从这里下载）。
+    let offered = app
+        .last_update_info
+        .as_ref()
+        .and_then(|info| {
+            info.pointer("/engine/offered/version")
+                .or_else(|| info.pointer("/control/offered"))
+        })
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    if let Some(offered) = offered {
+        let installed = family.is_some_and(|family| {
+            family
+                .versions
+                .iter()
+                .any(|version| version.version.contains(&offered))
+        });
+        if !installed {
+            if count > 0 {
+                list = list.push(components::divider());
+            }
+            count += 1;
+            list = list.push(
+                row![
+                    column![
+                        row![
+                            text(offered.clone())
+                                .size(13.0)
+                                .font(crate::fonts::mono())
+                                .color(theme::TEXT),
+                            badge(lang.label_update_available(), Tone::Warning),
+                        ]
+                        .spacing(8)
+                        .align_y(Alignment::Center),
+                        text(lang.update_source_hint())
+                            .size(11.0)
+                            .color(theme::MUTED),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
+                    components::primary(lang.download_install(), Message::InstallUpdate),
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center)
+                .padding(Padding::from([8.0, 0.0])),
+            );
+        }
+    }
+
+    let content: Element<'_, Message> = if count == 0 {
+        text(lang.history_empty())
+            .size(12.0)
+            .color(theme::SOFT)
+            .into()
+    } else {
+        let height = (count as f32 * 56.0).clamp(96.0, 280.0);
+        scrollable(list)
+            .style(theme::scroll)
+            .height(Length::Fixed(height))
+            .into()
+    };
+
+    let body = column![
+        text(lang.history_desc()).size(12.0).color(theme::MUTED),
+        content,
         row![
-            components::badge(lang.import_pending(), Tone::Warning),
+            small(lang.action_check_update(), Message::CheckUpdates),
             Space::new().width(Length::Fill),
-            secondary(lang.action_cancel(), Message::CloseDialog),
-            components::primary(lang.import_action(), Message::ConfirmImport),
+            secondary(lang.action_close(), Message::CloseDialog),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
     ]
-    .spacing(14);
+    .spacing(12);
 
-    dialog_card(lang.import_title(), None, body.into())
+    dialog_card(
+        lang.history_title(),
+        Some(lang.updates_title()),
+        body.into(),
+    )
+}
+
+fn update_plan_dialog(app: &App) -> Element<'_, Message> {
+    let lang = app.lang();
+    let mut rows: Vec<Element<'_, Message>> = Vec::new();
+
+    if let Some(info) = &app.last_update_info {
+        if let Some(control) = info.get("control") {
+            rows.push(plan_row(
+                "Runtime",
+                control
+                    .get("installed")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("—"),
+                control
+                    .get("offered")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("—"),
+                &lang,
+            ));
+        }
+        if let Some(engine) = info.get("engine") {
+            rows.push(plan_row(
+                "Engine",
+                engine
+                    .pointer("/installed/version")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("—"),
+                engine
+                    .pointer("/offered/version")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("—"),
+                &lang,
+            ));
+        }
+        if let Some(shapes) = info
+            .get("shape_engines")
+            .and_then(serde_json::Value::as_array)
+        {
+            for shape in shapes {
+                let name = shape
+                    .get("component")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("shape");
+                rows.push(plan_row(
+                    name,
+                    shape
+                        .get("installed")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("—"),
+                    shape
+                        .get("offered")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("—"),
+                    &lang,
+                ));
+            }
+        }
+    }
+
+    let mut body = column![
+        text(lang.update_plan_title())
+            .size(11.0)
+            .font(crate::fonts::mono())
+            .color(theme::SOFT)
+    ]
+    .spacing(10);
+
+    if rows.is_empty() {
+        body = body.push(
+            text(lang.update_plan_empty())
+                .size(12.0)
+                .color(theme::MUTED),
+        );
+    } else {
+        for row in rows {
+            body = body.push(row);
+        }
+        body = body.push(text(lang.auto_update_hint()).size(11.0).color(theme::SOFT));
+    }
+
+    let install = if app.engine_update.is_some() && !app.engine_busy {
+        components::primary(lang.update_plan_continue(), Message::InstallUpdate)
+    } else {
+        components::primary_maybe(lang.update_plan_continue(), None)
+    };
+
+    body = body.push(
+        row![
+            Space::new().width(Length::Fill),
+            secondary(lang.action_close(), Message::CloseDialog),
+            install,
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    );
+
+    dialog_card(
+        lang.update_plan_title(),
+        Some(lang.updates_title()),
+        body.into(),
+    )
+}
+
+fn plan_row<'a>(
+    name: &'a str,
+    current: &'a str,
+    offered: &'a str,
+    lang: &crate::i18n::Lang,
+) -> Element<'a, Message> {
+    row![
+        text(name.to_owned())
+            .size(12.5)
+            .font(crate::fonts::semibold())
+            .color(theme::TEXT)
+            .width(Length::Fixed(150.0)),
+        text(format!("{} {}", lang.update_plan_current(), current))
+            .size(11.5)
+            .font(crate::fonts::mono())
+            .color(theme::MUTED),
+        text("→").size(12.0).color(theme::SOFT),
+        text(format!("{} {}", lang.update_plan_offered(), offered))
+            .size(11.5)
+            .font(crate::fonts::mono())
+            .color(if current == offered {
+                theme::MUTED
+            } else {
+                theme::WARNING
+            }),
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn tasks_layer(app: &App) -> Element<'_, Message> {
+    let lang = app.lang();
+    let mut list = column![].spacing(8);
+
+    for task in &app.tasks {
+        let (label, tone, color) = match task.state {
+            TaskState::Running => (lang.task_running(), Tone::Warning, theme::WARNING),
+            TaskState::Done => (lang.task_done(), Tone::Success, theme::SUCCESS),
+            TaskState::Failed => (lang.task_failed(), Tone::Danger, theme::DANGER),
+        };
+
+        let mut card = column![
+            row![
+                text(task.title.clone())
+                    .size(12.5)
+                    .font(crate::fonts::semibold())
+                    .color(theme::TEXT),
+                Space::new().width(Length::Fill),
+                badge(label, tone),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            text(task.detail.clone()).size(11.0).color(theme::MUTED),
+        ]
+        .spacing(5);
+
+        if task.state == TaskState::Running {
+            match task.progress {
+                Some(progress) => {
+                    card = card.push(
+                        progress_bar(0.0..=100.0, progress.percent.clamp(0.0, 100.0))
+                            .girth(Length::Fixed(5.0))
+                            .style(theme::bar(color)),
+                    );
+                    card = card.push(
+                        text(progress_text(&lang, &progress))
+                            .size(10.0)
+                            .font(crate::fonts::mono())
+                            .color(theme::SOFT),
+                    );
+                }
+                None => {
+                    card = card.push(indeterminate(app.pulse, color));
+                }
+            }
+        }
+
+        card = card.push(
+            row![
+                text(task_elapsed(task, app.tick))
+                    .size(10.0)
+                    .font(crate::fonts::mono())
+                    .color(theme::SOFT),
+                Space::new().width(Length::Fill),
+                text(
+                    if task.state == TaskState::Running
+                        && task.progress.is_none()
+                        && task.title == lang.task_start()
+                    {
+                        lang.task_start_hint()
+                    } else {
+                        ""
+                    }
+                )
+                .size(10.0)
+                .color(theme::SOFT),
+            ]
+            .align_y(Alignment::Center),
+        );
+
+        list = list.push(
+            container(card)
+                .style(theme::task_card(color))
+                .width(Length::Fixed(316.0))
+                .padding(Padding::from([10.0, 12.0])),
+        );
+    }
+
+    container(list)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Alignment::End)
+        .align_y(Alignment::Start)
+        .padding(Padding {
+            top: 12.0,
+            right: 16.0,
+            bottom: 0.0,
+            left: 0.0,
+        })
+        .into()
+}
+
+fn progress_text(lang: &crate::i18n::Lang, progress: &TaskProgress) -> String {
+    if progress.verifying {
+        return format!("{} {:.0}%", lang.task_verifying(), progress.percent);
+    }
+    let mut parts = vec![format!("{:.0}%", progress.percent.clamp(0.0, 100.0))];
+    if progress.speed_bps >= 1_000_000 {
+        parts.push(format!(
+            "{:.1} MB/s",
+            progress.speed_bps as f64 / 1_000_000.0
+        ));
+    } else if progress.speed_bps > 0 {
+        parts.push(format!("{:.0} KB/s", progress.speed_bps as f64 / 1_000.0));
+    }
+    if let Some(eta) = progress.eta_s.filter(|eta| *eta > 0) {
+        parts.push(if eta >= 60 {
+            format!("{} {} min", lang.task_remaining(), eta / 60)
+        } else {
+            format!("{} {} s", lang.task_remaining(), eta)
+        });
+    }
+    parts.join(" · ")
+}
+
+fn task_elapsed(task: &TaskNotice, now: u64) -> String {
+    let secs = task.ended.unwrap_or(now).saturating_sub(task.started);
+    if secs >= 60 {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    } else {
+        format!("{secs}s")
+    }
+}
+
+fn indeterminate(pulse: u16, color: iced::Color) -> Element<'static, Message> {
+    const STEPS: u16 = 18;
+    let pos = pulse % STEPS;
+    container(
+        row![
+            Space::new().width(Length::FillPortion(pos + 1)),
+            container(Space::new())
+                .style(theme::task_indicator(color))
+                .width(Length::Fixed(56.0))
+                .height(Length::Fixed(3.0)),
+            Space::new().width(Length::FillPortion(STEPS - pos)),
+        ]
+        .height(Length::Fixed(5.0))
+        .align_y(Alignment::Center),
+    )
+    .style(theme::task_track)
+    .width(Length::Fill)
+    .height(Length::Fixed(5.0))
+    .padding(Padding::from([1.0, 0.0]))
+    .into()
 }
 
 fn toast_layer(message: &str) -> Element<'_, Message> {

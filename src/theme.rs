@@ -167,6 +167,45 @@ pub fn backdrop(_theme: &Theme) -> container::Style {
     }
 }
 
+/// 右上角任务卡片：深色浮层 + 状态色描边。
+pub fn task_card(accent: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(Color::from_rgb8(0x1B, 0x24, 0x2B))),
+        border: Border {
+            color: accent,
+            width: 1.0,
+            radius: RADIUS_CARD.into(),
+        },
+        shadow: overlay_shadow(),
+        text_color: Some(TEXT),
+        ..container::Style::default()
+    }
+}
+
+pub fn task_track(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(Color::from_rgb8(0x2D, 0x3A, 0x45))),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 3.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+pub fn task_indicator(color: Color) -> impl Fn(&Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(color)),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 3.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
 pub fn toast(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(Color::from_rgb8(0x24, 0x35, 0x41))),
@@ -352,6 +391,32 @@ pub fn input(_theme: &Theme, status: text_input::Status) -> text_input::Style {
             color: border_color,
             width: 1.0,
             radius: RADIUS_BUTTON.into(),
+        },
+        icon: MUTED,
+        placeholder: SOFT,
+        value: TEXT,
+        selection: Color::from_rgba(0.30, 0.55, 0.85, 0.45),
+    }
+}
+
+/// 标题式输入：平时透明，悬停/聚焦才出现淡底和边框，用于就地修改配置名。
+pub fn title_input(_theme: &Theme, status: text_input::Status) -> text_input::Style {
+    let (background, border_color, width) = match status {
+        text_input::Status::Focused { .. } => (Color::from_rgba(1.0, 1.0, 1.0, 0.05), FOCUS, 1.0),
+        text_input::Status::Hovered => (
+            Color::from_rgba(1.0, 1.0, 1.0, 0.03),
+            Color::from_rgb8(0x4A, 0x5B, 0x69),
+            1.0,
+        ),
+        _ => (Color::TRANSPARENT, Color::TRANSPARENT, 0.0),
+    };
+
+    text_input::Style {
+        background: Background::Color(background),
+        border: Border {
+            color: border_color,
+            width,
+            radius: 8.0.into(),
         },
         icon: MUTED,
         placeholder: SOFT,

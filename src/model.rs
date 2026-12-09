@@ -1,6 +1,7 @@
 //! 应用领域数据。当前阶段为界面骨架，数据全部可替换为真实适配器快照。
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
@@ -169,6 +170,9 @@ pub struct Profile {
     pub cli_profile: String,
     #[serde(default)]
     pub model_id: String,
+    /// 模型运行配置中的引擎组件（`exe: component:strata-engine`），用于引擎引用统计。
+    #[serde(default)]
+    pub engine_component: String,
 }
 
 impl Profile {
@@ -201,6 +205,7 @@ impl Profile {
             local_path: None,
             cli_profile: String::new(),
             model_id: String::new(),
+            engine_component: String::new(),
         }
     }
 
@@ -221,17 +226,19 @@ impl Profile {
     }
 
     pub fn model_id(&self) -> String {
-        let base = self.model.to_lowercase().replace(' ', "-");
+        let actual = self.model_id.trim();
+        if !actual.is_empty() {
+            return actual.to_owned();
+        }
         if let Some(alias) = self
             .aliases
             .split(',')
             .map(str::trim)
             .find(|s| !s.is_empty())
         {
-            alias.to_owned()
-        } else {
-            base
+            return alias.to_owned();
         }
+        self.model.to_lowercase().replace(' ', "-")
     }
 }
 
@@ -410,6 +417,8 @@ pub struct Settings {
     pub window_height: f32,
     pub model_dir: String,
     pub engine_dir: String,
+    /// 模型运行配置（`strata-*.json`）所在目录；留空时使用程序目录下的 `cli\install`。
+    pub install_dir: String,
     pub proxy: String,
     pub update_source: String,
     pub tray: bool,
@@ -430,13 +439,24 @@ impl Settings {
         let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users".to_owned());
         let local =
             std::env::var("LOCALAPPDATA").unwrap_or_else(|_| format!("{home}\\AppData\\Local"));
+        // 新安装默认把模型、引擎和状态放在程序目录下的 `cli`；已有目录可以在设置里单独指定。
+        let cli = default_portable_root();
+        let model_dir = cli
+            .as_ref()
+            .map(|root| root.join("models").display().to_string())
+            .unwrap_or_else(|| format!("{home}\\Models\\Strata"));
+        let engine_dir = cli
+            .as_ref()
+            .map(|root| root.join("components").display().to_string())
+            .unwrap_or_else(|| format!("{local}\\Strata\\components"));
         Self {
             locale: Locale::Zh,
             setup_done: false,
             window_width: 1280.0,
             window_height: 800.0,
-            model_dir: format!("{home}\\Models\\Strata"),
-            engine_dir: format!("{local}\\Strata\\components"),
+            model_dir,
+            engine_dir,
+            install_dir: String::new(),
             proxy: String::new(),
             update_source: "https://github.com/Niko1221/Strata/releases".to_owned(),
             tray: true,
@@ -446,6 +466,45 @@ impl Settings {
             auto_delete_old: true,
         }
     }
+
+    /// 数据根目录固定为程序目录下的 `cli`；配置、profiles、运行时和日志都放在这里。
+    pub fn portable_root(&self) -> Option<PathBuf> {
+        default_portable_root()
+    }
+
+    pub fn components_dir(&self) -> PathBuf {
+        let explicit = self.engine_dir.trim();
+        if !explicit.is_empty() {
+            return PathBuf::from(explicit);
+        }
+        match self.portable_root() {
+            Some(root) => root.join("components"),
+            None => PathBuf::from(&self.engine_dir),
+        }
+    }
+
+    pub fn install_root(&self) -> PathBuf {
+        // 模型运行配置只认项目自己的 `cli\install`；ext 目录里的旧配置不再读取。
+        if let Some(root) = self.portable_root() {
+            return root.join("install");
+        }
+        PathBuf::from(&self.install_dir)
+    }
+}
+
+/// 程序所在目录：发布版是 exe 旁边，开发版是项目根目录（避免写进 target）。
+pub fn app_install_root() -> Option<PathBuf> {
+    if cfg!(debug_assertions) {
+        return Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(std::path::Path::to_path_buf))
+}
+
+/// 默认便携目录：`<程序目录>\cli`（开发时即 `<项目根>\cli`）。
+pub fn default_portable_root() -> Option<PathBuf> {
+    app_install_root().map(|root| root.join("cli"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -475,7 +534,7 @@ impl Setup {
     pub fn from_settings(settings: &Settings) -> Self {
         Self {
             model_dir: settings.model_dir.clone(),
-            engine_dir: settings.engine_dir.clone(),
+            engine_dir: settings.components_dir().to_string_lossy().to_string(),
         }
     }
 }
@@ -668,6 +727,58 @@ pub struct DiscoveredModel {
     pub drafting: Drafting,
     pub model_id: String,
     pub model_root: Option<String>,
+    pub engine_component: String,
+}
+
+/// Strata 模型目录中的一个家族（如 `Qwen4-35B-A3B`），`title` 是界面展示名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogFamily {
+    pub family: String,
+    pub title: String,
+    pub sizes: Vec<CatalogSize>,
+}
+
+/// 家族下的一个量化/构建；`id` 与 `strata models list` 的模型 id 一致，用来匹配已安装配置。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogSize {
+    pub id: String,
+    pub label: String,
+    pub installed: bool,
+}
+
+/// 模型下拉项：`id` 用于回查清单，`label` 是去掉量化后缀的展示名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelChoice {
+    pub id: String,
+    pub label: String,
+    /// 仅用于下拉展示的后缀（例如「已下载」），不参与匹配。
+    pub note: String,
+}
+
+impl ModelChoice {
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            note: String::new(),
+        }
+    }
+
+    /// 给下拉项附加展示后缀；`label` 本身保持干净，仍可用于匹配。
+    pub fn with_note(mut self, note: impl Into<String>) -> Self {
+        self.note = note.into();
+        self
+    }
+}
+
+impl std::fmt::Display for ModelChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.note.is_empty() {
+            f.write_str(&self.label)
+        } else {
+            write!(f, "{}  ·  {}", self.label, self.note)
+        }
+    }
 }
 
 pub fn profile_id_for(model: &str) -> String {

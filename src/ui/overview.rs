@@ -120,9 +120,16 @@ fn service_strip(app: &App) -> Element<'_, Message> {
         .or_else(|| Some(app.selected_profile()))
         .expect("profile exists");
 
+    let active = matches!(
+        app.phase,
+        ServicePhase::Starting
+            | ServicePhase::Ready
+            | ServicePhase::Unready
+            | ServicePhase::Stopping
+    );
     let subtitle = if app.phase == ServicePhase::External && !app.external_model.is_empty() {
         format!("{} · {}", app.external_model, lang.service_external())
-    } else {
+    } else if active {
         format!(
             "{} · {} · {}",
             profile.model,
@@ -133,6 +140,15 @@ fn service_strip(app: &App) -> Element<'_, Message> {
                 lang.label_lan()
             }
         )
+    } else {
+        match app.phase {
+            ServicePhase::NotConfigured => lang.service_not_configured_hint(),
+            ServicePhase::Stopped => lang.service_stopped_hint(),
+            ServicePhase::External => lang.service_external_hint(),
+            ServicePhase::Unknown => lang.service_unknown_hint(),
+            _ => lang.service_stopped_hint(),
+        }
+        .to_owned()
     };
 
     let endpoint = container(
@@ -227,7 +243,7 @@ fn service_strip(app: &App) -> Element<'_, Message> {
             if running && !app.engine_version.is_empty() {
                 format!("v{}", app.engine_version)
             } else if running {
-                "运行中".into()
+                lang.label_running().into()
             } else {
                 "—".into()
             }
@@ -298,6 +314,8 @@ fn throughput_card(app: &App) -> Element<'_, Message> {
         decode: app.metrics.decode.iter().copied().collect(),
         prefill: app.metrics.prefill.iter().copied().collect(),
         live: ready,
+        decode_label: lang.decode_label(),
+        prefill_label: lang.prefill_label(),
     })
     .width(Length::Fill)
     .height(Length::Fixed(176.0));
@@ -353,7 +371,12 @@ fn throughput_card(app: &App) -> Element<'_, Message> {
                     .font(crate::fonts::mono())
                     .color(theme::SOFT),
                 Space::new().width(Length::Fill),
-                text(format!("{} · {}", lang.no_data(), lang.now()))
+                text(lang.chart_hint())
+                    .size(10.0)
+                    .font(crate::fonts::mono())
+                    .color(theme::SOFT),
+                Space::new().width(Length::Fill),
+                text(lang.now())
                     .size(10.0)
                     .font(crate::fonts::mono())
                     .color(theme::SOFT),
@@ -416,9 +439,8 @@ fn session_stats(app: &App) -> Element<'_, Message> {
         metrics
             .cache_rate()
             .map(|rate| format!("{:.0}%", rate * 100.0))
-            .unwrap_or_else(|| lang.no_data().to_owned())
     } else {
-        dash.clone()
+        None
     };
 
     row![
@@ -458,7 +480,7 @@ fn session_stats(app: &App) -> Element<'_, Message> {
             },
             None
         ),
-        stat(lang.stat_cache(), cache_value, Some(cache_rate)),
+        stat(lang.stat_cache(), cache_value, cache_rate),
     ]
     .spacing(0)
     .width(Length::Fill)
@@ -490,7 +512,8 @@ fn stat<'a>(label: &'a str, value: String, extra: Option<String>) -> Element<'a,
 
 fn memory_card(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let ready = app.phase.is_ready() && app.metrics.ram_total > 0.0;
+    let service_ready = app.phase.is_ready();
+    let has_local = app.metrics.ram_total > 0.0;
     let metrics = &app.metrics;
 
     let ram_pct = (metrics.ram_used / metrics.ram_total.max(0.1) * 100.0).round();
@@ -503,8 +526,9 @@ fn memory_card(app: &App) -> Element<'_, Message> {
         metrics.ram_total,
         ram_pct,
         theme::BLUE,
-        ready,
+        metrics.ram_total > 0.0,
         lang.used_suffix(),
+        lang.total_capacity(),
     );
 
     let vram = memory_row(
@@ -514,8 +538,9 @@ fn memory_card(app: &App) -> Element<'_, Message> {
         metrics.vram_total,
         vram_pct,
         theme::ACCENT,
-        ready,
+        service_ready && metrics.vram_total > 0.0,
         lang.used_suffix(),
+        lang.total_capacity(),
     );
 
     let pcie = column![
@@ -525,7 +550,7 @@ fn memory_card(app: &App) -> Element<'_, Message> {
                 .font(crate::fonts::semibold())
                 .color(theme::TEXT),
             Space::new().width(Length::Fill),
-            text(if ready {
+            text(if service_ready {
                 format!("{:.1} MB/s", metrics.pcie_mbps)
             } else {
                 "—".to_owned()
@@ -541,13 +566,13 @@ fn memory_card(app: &App) -> Element<'_, Message> {
         })
         .width(Length::Fill)
         .height(Length::Fixed(26.0)),
-        text(if ready {
+        text(if service_ready {
             lang.pcie_link()
                 .replace("{gen}", &metrics.pcie_gen.to_string())
                 .replace("{lane}", &metrics.pcie_lanes.to_string())
                 .replace("{max}", &metrics.pcie_max_gen.to_string())
         } else {
-            lang.no_data().to_owned()
+            lang.pcie_idle_hint().to_owned()
         })
         .size(10.5)
         .color(theme::SOFT),
@@ -570,10 +595,12 @@ fn memory_card(app: &App) -> Element<'_, Message> {
                 .spacing(1),
                 Space::new().width(Length::Fill),
                 {
-                    let stale = ready && metrics.sample_age_secs > 4;
+                    let stale = service_ready && metrics.sample_age_secs > 4;
                     badge(
-                        if !ready {
+                        if !has_local {
                             lang.label_unknown()
+                        } else if !service_ready {
+                            lang.label_local_hardware()
                         } else if stale {
                             lang.label_stale()
                         } else {
@@ -591,10 +618,14 @@ fn memory_card(app: &App) -> Element<'_, Message> {
             divider(),
             pcie,
             Space::new().height(Length::Fill),
-            text(lang.sample_hz())
-                .size(10.0)
-                .font(crate::fonts::mono())
-                .color(theme::SOFT),
+            text(if service_ready {
+                lang.sample_hz()
+            } else {
+                lang.sample_hz_local()
+            })
+            .size(10.0)
+            .font(crate::fonts::mono())
+            .color(theme::SOFT),
         ]
         .spacing(7),
     )
@@ -613,9 +644,11 @@ fn memory_row<'a>(
     total: f32,
     pct: f32,
     color: iced::Color,
-    ready: bool,
+    used_known: bool,
     used_label: &'a str,
+    total_label: &'a str,
 ) -> Element<'a, Message> {
+    let has_total = total > 0.0;
     column![
         row![
             row![
@@ -628,7 +661,7 @@ fn memory_row<'a>(
             .spacing(5)
             .align_y(Alignment::Center),
             Space::new().width(Length::Fill),
-            text(if ready {
+            text(if used_known {
                 format!("{:.1}", used)
             } else {
                 "—".to_owned()
@@ -636,7 +669,7 @@ fn memory_row<'a>(
             .size(17.0)
             .font(crate::fonts::mono())
             .color(theme::TEXT),
-            text(if ready {
+            text(if has_total {
                 format!("/ {:.0} GB", total)
             } else {
                 String::new()
@@ -645,11 +678,13 @@ fn memory_row<'a>(
             .color(theme::SOFT),
         ]
         .align_y(Alignment::Center),
-        progress_bar(0.0..=total.max(0.1), if ready { used } else { 0.0 })
+        progress_bar(0.0..=total.max(0.1), if used_known { used } else { 0.0 },)
             .girth(Length::Fixed(5.0))
             .style(theme::bar(color)),
-        text(if ready {
+        text(if used_known {
             format!("{pct:.0}% {used_label}")
+        } else if has_total {
+            format!("{} {:.0} GB", total_label, total)
         } else {
             "—".to_owned()
         })

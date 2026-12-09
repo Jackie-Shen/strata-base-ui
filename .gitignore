@@ -20,6 +20,9 @@ rustc-ice-*.txt
 # Not part of this repo: no upstream git metadata, nothing here is tracked.
 Strata-main/
 
+# Portable Strata runtime/data root (components, configs, profiles, runtime).
+cli/
+
 # RustRover
 #  JetBrains specific template is maintained in a separate JetBrains.gitignore that can
 #  be found at https://github.com/github/gitignore/blob/main/Global/JetBrains.gitignore

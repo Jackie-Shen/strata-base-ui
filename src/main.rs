@@ -5,6 +5,7 @@
 mod app;
 mod cli;
 mod fonts;
+mod hardware;
 mod i18n;
 mod icons;
 mod model;
@@ -40,6 +41,7 @@ fn main() -> iced::Result {
             ),
             min_size: Some(Size::new(980.0, 620.0)),
             visible: !start_hidden,
+            icon: icons::window_icon(64),
             ..window::Settings::default()
         })
         .antialiasing(true)

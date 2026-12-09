@@ -10,8 +10,8 @@ Windows 原生桌面管理器（Rust + iced），用于管理本机受信的 Str
 - `/metrics` 遥测（吞吐、RAM/VRAM、PCIe、请求与 Token 统计）
 - Windows 单实例、系统托盘、关闭到托盘、登录自启、目录选择
 - 设置与配置 JSON 持久化；API Key 存 Windows Credential Manager
-- 本地 GGUF 只读预检与“已登记、尚未绑定”登记（不启动、不改写原文件）
 - 更新检查/安装、引擎校验/切换/回滚/删除、Releases 页面跳转
+- 启动/暂停/卸载、下载安装运行时、引擎操作在右上角显示任务卡片与进度
 
 ## 运行
 
@@ -41,19 +41,31 @@ cargo build --release
 ```powershell
 $env:STRATA_PAGE = "models"    # overview | models | engines | settings | logs | setup
 $env:STRATA_LANG = "en"
-$env:STRATA_DIALOG = "connect"
+$env:STRATA_DIALOG = "connect"   # connect | lan | remove-profile | remove-arg | history | update-plan
+$env:STRATA_TASK = "all"         # running | all：预置右上角任务卡片
 cargo run
 ```
 
 ## 数据与安全
 
-| 内容 | 位置 |
-|---|---|
-| 设置 | `%LOCALAPPDATA%\StrataBaseUI\settings.json` |
-| 配置草稿 | `%LOCALAPPDATA%\StrataBaseUI\profiles.json` |
-| 生成的运行配置 | `%LOCALAPPDATA%\StrataBaseUI\run-configs\` |
-| CLI profiles | `%APPDATA%\Strata\profiles\baseui-*.json` |
-| API Key | Windows Credential Manager（service `StrataBaseUI`） |
+数据与状态默认位于程序目录下的 `cli\`（发布版是 `<exe 目录>\cli`，开发版是项目根目录下的 `cli\`；项目改名为 `strata_rust` 后就是 `strata_rust\cli`）：
+
+```
+cli/
+  install/      strata-*.json 运行配置副本
+  profiles/     CLI profiles
+  runtime/      运行实例 ready 文件
+  state/        日志、调优与更新状态
+  roaming/      connections / run-defaults.json
+  manager/      本应用的 settings.json、profiles.json、run-configs/
+  components/   新下载/更新的 Strata 运行时与引擎
+  models/       新下载的模型
+```
+
+- 本应用设置、CLI profiles、运行配置、运行时与日志都固定写在 `cli\` 内，不需要额外配置。
+- 模型目录、引擎目录是独立设置：已有目录原地使用，不会被搬动或复制；新安装默认 `cli\models` 与 `cli\components`。
+- 「检查更新 / 安装更新」下载的 Strata 运行时安装到 `cli\components`，成功后自动切换过去。
+- API Key 存 Windows Credential Manager（service `StrataBaseUI`）。
 
 - 所有 CLI 调用使用绝对入口 + 参数数组，不拼接 shell 字符串。
 - 只管理本应用拥有的 profile（`baseui-*`）；外部实例只读，不接管、不强杀。
@@ -84,7 +96,6 @@ src/
 
 - 自动更新在服务未运行时通过 CLI 安装引擎/CLI 更新；应用自身（本管理器）只跳转 Releases，不静默替换正在运行的可执行文件。
 - `自动删除旧版本` 已持久化为偏好；实际旧版本清理遵循 CLI 的“保留当前与上一可回滚版本”策略。
-- 本地 GGUF 只做预检与 App 侧登记，路径可重新定位；在上游提供可验证的绑定接口前不会静默启动。
 - 外部 Strata 实例只读识别：占用端口时显示“外部实例”，不会接管、停止或卸载。
 - 上游能力缺失或版本不支持时，按钮禁用并给出原因，不伪造成功。
 

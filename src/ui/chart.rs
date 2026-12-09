@@ -1,6 +1,6 @@
 //! 双线吞吐趋势与 PCIe 迷你趋势。曲线各自归一化，仅比较趋势。
 
-use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke};
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
 
 use crate::theme;
@@ -11,14 +11,41 @@ pub struct ThroughputChart {
     pub decode: Vec<f32>,
     pub prefill: Vec<f32>,
     pub live: bool,
+    pub decode_label: &'static str,
+    pub prefill_label: &'static str,
 }
 
 impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart {
-    type State = ();
+    type State = Option<usize>;
+
+    fn update(
+        &self,
+        state: &mut Self::State,
+        _event: &Event,
+        bounds: Rectangle,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<Action<crate::app::Message>> {
+        let count = self.decode.len().max(self.prefill.len());
+        let next = if self.live && count > 0 {
+            cursor.position_in(bounds).map(|point| {
+                let ratio = (point.x / bounds.width.max(1.0)).clamp(0.0, 1.0);
+                (ratio * (count - 1) as f32).round() as usize
+            })
+        } else {
+            None
+        };
+
+        if *state != next {
+            *state = next;
+            Some(Action::request_redraw())
+        } else {
+            None
+        }
+    }
 
     fn draw(
         &self,
-        _state: &Self::State,
+        state: &Self::State,
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
@@ -62,8 +89,90 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart {
             );
         }
 
+        if let Some(index) = *state
+            && self.live
+        {
+            let decode_point = sample_point(&self.decode, index, width, height, pad_x, pad_y);
+            let prefill_point = sample_point(&self.prefill, index, width, height, pad_x, pad_y);
+            let cursor_x = decode_point
+                .or(prefill_point)
+                .map(|point| point.x)
+                .unwrap_or(pad_x);
+            frame.stroke(
+                &Path::line(
+                    Point::new(cursor_x, pad_y),
+                    Point::new(cursor_x, pad_y + height),
+                ),
+                Stroke::default()
+                    .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.35))
+                    .with_width(1.0),
+            );
+            if let Some(point) = decode_point {
+                frame.fill(&Path::circle(point, 2.6), theme::ACCENT);
+            }
+            if let Some(point) = prefill_point {
+                frame.fill(&Path::circle(point, 2.6), theme::BLUE);
+            }
+
+            let decode = self.decode.get(index).copied();
+            let prefill = self.prefill.get(index).copied();
+            let label = match (decode, prefill) {
+                (Some(decode), Some(prefill)) => format!(
+                    "{} {decode:.1} · {} {prefill:.0} tok/s",
+                    self.decode_label, self.prefill_label
+                ),
+                (Some(decode), None) => format!("{} {decode:.1} tok/s", self.decode_label),
+                (None, Some(prefill)) => format!("{} {prefill:.0} tok/s", self.prefill_label),
+                (None, None) => String::new(),
+            };
+            frame.fill_text(Text {
+                content: label,
+                position: Point::new(8.0, 4.0),
+                color: theme::MUTED,
+                size: 10.0.into(),
+                font: crate::fonts::mono(),
+                ..Text::default()
+            });
+        }
+
         vec![frame.into_geometry()]
     }
+
+    fn mouse_interaction(
+        &self,
+        _state: &Self::State,
+        _bounds: Rectangle,
+        _cursor: iced::mouse::Cursor,
+    ) -> iced::mouse::Interaction {
+        if self.live {
+            iced::mouse::Interaction::Crosshair
+        } else {
+            iced::mouse::Interaction::default()
+        }
+    }
+}
+
+fn sample_point(
+    values: &[f32],
+    index: usize,
+    width: f32,
+    height: f32,
+    pad_x: f32,
+    pad_y: f32,
+) -> Option<Point> {
+    if values.is_empty() {
+        return None;
+    }
+    let max = values.iter().copied().fold(f32::MIN, f32::max).max(0.001);
+    let min = values.iter().copied().fold(f32::MAX, f32::min);
+    let span = (max - min).max(0.001);
+    let step = width / (values.len().max(2) - 1) as f32;
+    let index = index.min(values.len() - 1);
+    let value = values[index];
+    Some(Point::new(
+        pad_x + index as f32 * step,
+        pad_y + (1.0 - (value - min) / span) * height,
+    ))
 }
 
 fn draw_series(
@@ -79,21 +188,43 @@ fn draw_series(
     let min = values.iter().copied().fold(f32::MAX, f32::min);
     let span = (max - min).max(0.001);
     let step = width / (values.len().max(2) - 1) as f32;
-
-    let path = Path::new(|builder| {
-        for (index, value) in values.iter().enumerate() {
+    let points: Vec<Point> = values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
             let x = pad_x + index as f32 * step;
             let normalized = (value - min) / span;
-            let y = pad_y + (1.0 - normalized) * height;
+            Point::new(x, pad_y + (1.0 - normalized) * height)
+        })
+        .collect();
+
+    if points.len() > 1 {
+        let baseline = pad_y + height;
+        let area = Path::new(|builder| {
+            builder.move_to(Point::new(points[0].x, baseline));
+            for point in &points {
+                builder.line_to(*point);
+            }
+            builder.line_to(Point::new(points[points.len() - 1].x, baseline));
+            builder.close();
+        });
+        frame.fill(&area, Color { a: 0.13, ..color });
+    }
+
+    let path = Path::new(|builder| {
+        for (index, point) in points.iter().enumerate() {
             if index == 0 {
-                builder.move_to(Point::new(x, y));
+                builder.move_to(*point);
             } else {
-                builder.line_to(Point::new(x, y));
+                builder.line_to(*point);
             }
         }
     });
 
     frame.stroke(&path, Stroke::default().with_color(color).with_width(1.7));
+    if let Some(last) = points.last() {
+        frame.fill(&Path::circle(*last, 2.4), color);
+    }
 }
 
 pub struct SparkChart {
@@ -146,6 +277,11 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for SparkChart {
             &path,
             Stroke::default().with_color(self.color).with_width(1.2),
         );
+        if let Some(value) = self.values.last() {
+            let x = (self.values.len() - 1) as f32 * step;
+            let y = (1.0 - (value - min) / span) * (height - 4.0) + 2.0;
+            frame.fill(&Path::circle(Point::new(x, y), 1.8), self.color);
+        }
 
         vec![frame.into_geometry()]
     }

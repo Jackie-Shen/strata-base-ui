@@ -1,4 +1,4 @@
-//! 日志与诊断：CLI、模型状态与有界控制台输出。
+//! 日志与诊断：运行时、模型状态与有界控制台输出。
 
 use iced::widget::{Space, column, container, row, scrollable, text};
 use iced::{Alignment, Element, Length, Padding};
@@ -61,7 +61,7 @@ fn cli_panel(app: &App) -> Element<'_, Message> {
     container(
         column![
             row![
-                text("CLI")
+                text("RUNTIME")
                     .size(9.5)
                     .font(crate::fonts::mono())
                     .color(theme::SOFT),
@@ -83,7 +83,7 @@ fn cli_panel(app: &App) -> Element<'_, Message> {
                 },
             ),
             status_row(lang.cli_runtime_label(), lang.private_python()),
-            status_row(lang.cli_entry(), &app.cli_entry()),
+            status_row(lang.cli_entry(), &compact_path(&app.cli_entry())),
             status_row(
                 lang.cli_exit(),
                 &if app.cli.is_some() {
@@ -110,10 +110,14 @@ fn model_panel(app: &App) -> Element<'_, Message> {
 
     let phase_tone = app.phase.tone();
     let phase = match app.phase {
-        crate::model::ServicePhase::Ready => lang.label_running(),
+        crate::model::ServicePhase::Ready => lang.service_ready(),
         crate::model::ServicePhase::Unready => lang.service_unready(),
+        crate::model::ServicePhase::Starting => lang.service_starting(),
+        crate::model::ServicePhase::Stopping => lang.service_stopping(),
+        crate::model::ServicePhase::Stopped => lang.service_stopped(),
+        crate::model::ServicePhase::NotConfigured => lang.service_not_configured(),
         crate::model::ServicePhase::External => lang.service_external(),
-        _ => lang.label_unknown(),
+        crate::model::ServicePhase::Unknown => lang.service_unknown(),
     };
 
     container(
@@ -158,8 +162,6 @@ fn model_panel(app: &App) -> Element<'_, Message> {
                 lang.model_engine(),
                 &if app.phase.is_ready() && !app.engine_version.is_empty() {
                     format!("v{}", app.engine_version)
-                } else if app.phase.is_ready() {
-                    format!("CLI v{}", app.cli_short_version())
                 } else {
                     lang.no_data().to_owned()
                 },
@@ -173,6 +175,18 @@ fn model_panel(app: &App) -> Element<'_, Message> {
     .into()
 }
 
+/// 诊断页只展示入口路径的尾部，完整路径仍会出现在运行日志里。
+fn compact_path(path: &str) -> String {
+    let parts: Vec<&str> = path
+        .split(['\\', '/'])
+        .filter(|part| !part.is_empty())
+        .collect();
+    if path.chars().count() <= 48 || parts.len() <= 3 {
+        return path.to_owned();
+    }
+    format!("…\\{}", parts[parts.len() - 3..].join("\\"))
+}
+
 fn status_row<'a>(label: &'a str, value: &str) -> Element<'a, Message> {
     row![
         text(label)
@@ -182,10 +196,11 @@ fn status_row<'a>(label: &'a str, value: &str) -> Element<'a, Message> {
         text(value.to_owned())
             .size(12.0)
             .color(theme::TEXT)
-            .width(Length::Fill),
+            .width(Length::Fill)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
     ]
     .spacing(8)
-    .align_y(Alignment::Center)
+    .align_y(Alignment::Start)
     .padding(Padding::from([4.0, 0.0]))
     .into()
 }
@@ -287,5 +302,18 @@ fn level_color(level: LogLevel) -> iced::Color {
         LogLevel::Error => theme::DANGER,
         LogLevel::Ready => theme::ACCENT,
         LogLevel::Command => theme::ACCENT,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compact_path;
+
+    #[test]
+    fn compact_path_keeps_the_tail() {
+        let full = r"C:\Users\shenz\AppData\Local\Strata\components\control\0.1.78\bin\strata.cmd";
+        assert_eq!(compact_path(full), r"…\0.1.78\bin\strata.cmd");
+        assert_eq!(compact_path("—"), "—");
+        assert_eq!(compact_path(r"D:\models\x.gguf"), r"D:\models\x.gguf");
     }
 }

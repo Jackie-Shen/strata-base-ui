@@ -154,6 +154,17 @@ pub fn danger<'a>(label: impl Into<String>, message: Message) -> Element<'a, Mes
         .into()
 }
 
+pub fn danger_maybe<'a>(
+    label: impl Into<String>,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    button(text(label.into()).size(13.0))
+        .padding(Padding::from([6.0, 12.0]))
+        .style(theme::danger())
+        .on_press_maybe(message)
+        .into()
+}
+
 pub fn small<'a>(label: impl Into<String>, message: Message) -> Element<'a, Message> {
     button(text(label.into()).size(11.5))
         .padding(Padding::from([3.0, 9.0]))

@@ -260,22 +260,6 @@ fn maintenance(app: &App) -> Element<'_, Message> {
             ),
             divider(),
             maintenance_row(
-                lang.config_file(),
-                lang.config_hint(),
-                row![
-                    small(
-                        lang.action_check_update(),
-                        Message::HistoryAction("config-update".into())
-                    ),
-                    small(
-                        lang.action_history(),
-                        Message::HistoryAction("config-history".into())
-                    ),
-                ]
-                .spacing(6),
-            ),
-            divider(),
-            maintenance_row(
                 app_title.clone(),
                 lang.desktop_hint(),
                 small(
@@ -305,15 +289,15 @@ fn advanced(app: &App) -> Element<'_, Message> {
 
     let source = components::field(
         lang.update_source(),
-        container(
-            text(&app.settings.update_source)
-                .size(12.0)
-                .font(crate::fonts::mono())
-                .color(theme::MUTED),
+        text_input(
+            "https://github.com/Niko1221/Strata/releases",
+            &app.settings.update_source,
         )
-        .style(theme::readout)
-        .padding(Padding::from([7.0, 9.0]))
-        .width(Length::Fill),
+        .on_input(Message::UpdateSource)
+        .padding(7)
+        .size(12.0)
+        .font(crate::fonts::mono())
+        .style(theme::input),
     );
 
     let proxy = components::field(

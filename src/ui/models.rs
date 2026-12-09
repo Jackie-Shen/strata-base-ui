@@ -6,21 +6,18 @@ use iced::{Alignment, Element, Length, Padding};
 use crate::app::{App, Dialog, Message};
 use crate::i18n::Lang;
 use crate::model::*;
+use crate::service;
 use crate::theme;
 use crate::ui::components::{self, badge, divider, dot, primary_maybe, secondary, small};
 
-const QUANT_OPTIONS: [&str; 4] = ["Q4", "Q5", "Q8", "F16"];
-
 pub fn view(app: &App) -> Element<'_, Message> {
-    let mut body = column![page_head(app)].spacing(12);
-    if app.phase.is_ready() {
-        body = body.push(runtime_strip(app));
-    }
-    body = body.push(
-        row![profile_list(app), profile_editor(app)]
-            .spacing(12)
-            .align_y(Alignment::Start),
-    );
+    let body = column![page_head(app), runtime_strip(app)]
+        .spacing(12)
+        .push(
+            row![profile_list(app), profile_editor(app)]
+                .spacing(12)
+                .align_y(Alignment::Start),
+        );
 
     body.width(Length::Fill).into()
 }
@@ -57,57 +54,100 @@ fn page_head(app: &App) -> Element<'_, Message> {
 
 fn runtime_strip(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
+    let active = matches!(
+        app.phase,
+        ServicePhase::Starting
+            | ServicePhase::Ready
+            | ServicePhase::Unready
+            | ServicePhase::Stopping
+    ) && app.service_profile.is_some();
     let profile = app
-        .running_profile()
-        .or_else(|| Some(app.selected_profile()))
-        .expect("profile");
+        .service_profile
+        .and_then(|index| app.profiles.get(index))
+        .or_else(|| app.profiles.get(app.selected));
 
-    let state = row![
-        dot(theme::ACCENT),
-        text(lang.current_running())
-            .size(10.0)
-            .font(crate::fonts::mono())
-            .color(theme::SOFT),
-        text(&profile.name)
-            .size(13.0)
-            .font(crate::fonts::semibold())
-            .color(theme::TEXT),
-        if app.phase == ServicePhase::Ready {
-            components::badge(lang.serving(), Tone::Success)
-        } else {
-            components::badge(lang.service_unready(), Tone::Warning)
-        },
-        text(format!(
-            "{} · {} · {}",
-            profile.model,
-            app.client_base_url()
-                .unwrap_or_else(|| profile.client_url()),
-            match profile.scope {
-                Scope::Local => lang.label_local_only(),
-                Scope::Lan => lang.label_lan(),
-            }
-        ))
-        .size(11.5)
-        .color(theme::MUTED),
-    ]
-    .spacing(8)
-    .align_y(Alignment::Center);
+    let state = if active {
+        let profile = profile.expect("profile");
+        row![
+            dot(components::tone_color(app.phase.tone())),
+            text(lang.current_running())
+                .size(10.0)
+                .font(crate::fonts::mono())
+                .color(theme::SOFT),
+            text(&profile.name)
+                .size(13.0)
+                .font(crate::fonts::semibold())
+                .color(theme::TEXT),
+            if app.phase == ServicePhase::Ready {
+                components::badge(lang.serving(), Tone::Success)
+            } else if app.phase == ServicePhase::Unready {
+                components::badge(lang.service_unready(), Tone::Warning)
+            } else if app.phase == ServicePhase::Stopping {
+                components::badge(lang.service_stopping(), Tone::Warning)
+            } else {
+                components::badge(lang.service_starting(), Tone::Warning)
+            },
+            text(format!(
+                "{} · {} · {}",
+                profile.model,
+                app.client_base_url()
+                    .unwrap_or_else(|| profile.client_url()),
+                match profile.scope {
+                    Scope::Local => lang.label_local_only(),
+                    Scope::Lan => lang.label_lan(),
+                }
+            ))
+            .size(11.5)
+            .color(theme::MUTED),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+    } else {
+        row![
+            dot(theme::SOFT),
+            text(lang.current_running())
+                .size(10.0)
+                .font(crate::fonts::mono())
+                .color(theme::SOFT),
+            text(lang.no_instance())
+                .size(13.0)
+                .font(crate::fonts::semibold())
+                .color(theme::TEXT),
+            text(lang.no_instance_hint()).size(11.5).color(theme::MUTED),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+    };
+
+    let can_connect = app.phase.is_ready();
+    let can_restart = matches!(app.phase, ServicePhase::Ready | ServicePhase::Unready);
+    let can_unload = app.phase == ServicePhase::Ready;
 
     container(
         row![
             state,
             Space::new().width(Length::Fill),
-            small(lang.action_connect(), Message::OpenDialog(Dialog::Connect)),
+            components::small_maybe(
+                lang.action_connect(),
+                can_connect.then_some(Message::OpenDialog(Dialog::Connect)),
+            ),
             components::small_maybe(
                 lang.action_unload(),
-                (app.phase == ServicePhase::Ready).then_some(Message::UnloadModel)
+                can_unload.then_some(Message::UnloadModel),
             ),
-            small(lang.action_restart(), Message::RestartService),
+            components::small_maybe(
+                lang.action_restart(),
+                can_restart.then_some(Message::RestartService),
+            ),
         ]
         .spacing(7)
         .align_y(Alignment::Center),
     )
-    .style(theme::accent_panel)
+    .style(if active {
+        theme::accent_panel
+    } else {
+        theme::neutral_panel
+    })
     .padding(Padding::from([9.0, 15.0]))
     .width(Length::Fill)
     .into()
@@ -127,7 +167,6 @@ fn profile_list(app: &App) -> Element<'_, Message> {
             .font(crate::fonts::mono())
             .color(theme::SOFT),
         Space::new().width(Length::Fill),
-        small(lang.import_gguf(), Message::OpenDialog(Dialog::ImportGguf)),
         small(lang.new_profile(), Message::NewProfile),
     ]
     .spacing(5)
@@ -156,8 +195,12 @@ fn profile_item<'a>(app: &App, index: usize, profile: &'a Profile) -> Element<'a
 
     if running {
         top = top.push(badge(lang.label_running(), Tone::Success));
+    } else if profile.missing {
+        top = top.push(badge(lang.label_missing_model(), Tone::Warning));
     } else if profile.dirty {
         top = top.push(badge(lang.label_dirty(), Tone::Warning));
+    } else {
+        top = top.push(badge(lang.label_ready(), Tone::Neutral));
     }
 
     let host = match profile.scope {
@@ -172,10 +215,12 @@ fn profile_item<'a>(app: &App, index: usize, profile: &'a Profile) -> Element<'a
                 .size(11.5)
                 .color(iced::Color::from_rgb8(0xA9, 0xB8, 0xC0)),
             text(format!(
-                "{}:{} · {}",
+                "{} · {} {} · {}:{}",
+                profile.context_label(),
+                lang.parallel_short(),
+                profile.parallel,
                 host,
-                profile.port,
-                profile.context_label()
+                profile.port
             ))
             .size(10.5)
             .color(theme::SOFT),
@@ -198,9 +243,12 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
         let mut badges = row![].spacing(5);
         if running {
             badges = badges.push(badge(lang.label_running(), Tone::Success));
-        }
-        if profile.dirty {
+        } else if profile.missing {
+            badges = badges.push(badge(lang.label_missing_model(), Tone::Warning));
+        } else if profile.dirty {
             badges = badges.push(badge(lang.label_dirty(), Tone::Warning));
+        } else {
+            badges = badges.push(badge(lang.label_ready(), Tone::Neutral));
         }
         badges.into()
     };
@@ -219,6 +267,7 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
         || matches!(app.phase, ServicePhase::Starting | ServicePhase::Stopping)
         || profile.source_config.is_none()
         || profile.missing
+        || profile.dirty
     {
         None
     } else {
@@ -226,8 +275,14 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
     };
     let action_style_is_pause = running;
 
+    let remove_message = (!running
+        && app.profiles.len() > 1
+        && !matches!(app.phase, ServicePhase::Starting | ServicePhase::Stopping)
+        && app.pending_start != Some(app.selected))
+    .then_some(Message::RequestRemoveProfile);
+
     let editor_actions = row![
-        components::danger(lang.remove_profile(), Message::RequestRemoveProfile),
+        components::danger_maybe(lang.remove_profile(), remove_message),
         container(Space::new())
             .width(Length::Fixed(1.0))
             .height(Length::Fixed(24.0))
@@ -237,7 +292,7 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
             }),
         secondary(lang.action_save(), Message::SaveProfile),
         if action_style_is_pause {
-            components::danger(action_label, Message::ToggleSelected)
+            components::danger_maybe(action_label, action_message)
         } else {
             primary_maybe(action_label, action_message)
         },
@@ -252,10 +307,13 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
                 .font(crate::fonts::mono())
                 .color(theme::SOFT),
             row![
-                text(&profile.name)
+                text_input(lang.profile_name(), &profile.name)
+                    .on_input(Message::EditorName)
                     .size(22.0)
                     .font(crate::fonts::semibold())
-                    .color(theme::TEXT),
+                    .padding([1, 4])
+                    .width(Length::Fixed(320.0))
+                    .style(theme::title_input),
                 title_badges,
             ]
             .spacing(7)
@@ -322,60 +380,150 @@ fn model_section(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
     let profile = app.selected_profile();
 
-    let mut model_options: Vec<String> = app
-        .available_models
+    // 模型下拉：优先用 Strata 的完整目录（家庭/版本）；目录不可用时退回已安装清单。
+    let mut choices: Vec<ModelChoice> = app
+        .catalog
         .iter()
-        .map(|model| model.name.clone())
+        .map(|family| {
+            let downloaded = family.sizes.iter().any(|size| size.installed);
+            let choice = ModelChoice::new(family.family.clone(), family.title.clone());
+            if downloaded {
+                choice.with_note(lang.label_downloaded())
+            } else {
+                choice
+            }
+        })
         .collect();
-    model_options.sort();
-    model_options.dedup();
-    if !profile.model.is_empty() && !model_options.contains(&profile.model) {
-        model_options.push(profile.model.clone());
+    if choices.is_empty() {
+        let displays: Vec<String> = app
+            .available_models
+            .iter()
+            .map(|model| service::model_display_name(&model.name))
+            .collect();
+        choices = app
+            .available_models
+            .iter()
+            .zip(displays.iter())
+            .map(|(model, display)| {
+                let duplicated = displays.iter().filter(|item| *item == display).count() > 1;
+                let label = if duplicated {
+                    format!("{} · {}", display, service::quant_for_name(&model.name))
+                } else {
+                    display.clone()
+                };
+                ModelChoice::new(model.id.clone(), label).with_note(lang.label_downloaded())
+            })
+            .collect();
+    } else {
+        // 目录之外的本地/自定义模型仍保留在列表里。
+        for model in &app.available_models {
+            let in_catalog = app.catalog.iter().any(|family| {
+                family
+                    .sizes
+                    .iter()
+                    .any(|size| size.id.eq_ignore_ascii_case(&model.id))
+            });
+            if !in_catalog {
+                choices.push(
+                    ModelChoice::new(model.id.clone(), service::model_display_name(&model.name))
+                        .with_note(lang.label_downloaded()),
+                );
+            }
+        }
     }
-    if model_options.is_empty() {
-        model_options.push("未发现已安装模型".to_owned());
+    choices.sort_by(|a, b| a.label.cmp(&b.label));
+    choices.dedup();
+    if choices.is_empty() {
+        choices.push(ModelChoice::new("", lang.no_installed_models().to_owned()));
     }
+
+    let selected = app
+        .catalog
+        .iter()
+        .find(|family| family.title == profile.model)
+        .and_then(|family| {
+            choices
+                .iter()
+                .find(|choice| choice.id == family.family)
+                .cloned()
+        })
+        .or_else(|| {
+            (!profile.model.is_empty()).then(|| {
+                choices
+                    .iter()
+                    .find(|choice| choice.label == profile.model)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        ModelChoice::new(profile.model_id.clone(), profile.model.clone())
+                    })
+            })
+        });
 
     let model_field = components::field(
         lang.model(),
-        pick_list(
-            model_options,
-            Some(profile.model.clone()),
-            Message::EditorModel,
-        )
-        .text_size(12.5)
-        .padding([6, 8])
-        .width(Length::Fill)
-        .style(theme::pick),
+        pick_list(choices, selected, Message::EditorModel)
+            .text_size(12.5)
+            .padding([6, 8])
+            .width(Length::Fill)
+            .style(theme::pick),
     );
 
-    let quant_control: Element<'_, Message> = if profile.source_config.is_some() {
-        container(
-            text(profile.quant.clone())
-                .size(12.5)
-                .color(theme::MUTED)
-                .width(Length::Fill),
-        )
-        .style(theme::readout)
-        .padding(iced::Padding::from([7.0, 9.0]))
-        .width(Length::Fill)
-        .into()
-    } else {
-        pick_list(
-            QUANT_OPTIONS
+    // 量化下拉：当前家庭在目录里的全部版本；目录不可用时用已安装模型的量化。
+    let mut quant_choices: Vec<ModelChoice> = app
+        .catalog
+        .iter()
+        .find(|family| family.title == profile.model)
+        .map(|family| {
+            family
+                .sizes
                 .iter()
-                .map(|s| s.to_string())
-                .collect::<Vec<_>>(),
-            Some(profile.quant.clone()),
-            Message::EditorQuant,
-        )
-        .text_size(12.5)
-        .padding([6, 8])
-        .width(Length::Fill)
-        .style(theme::pick)
-        .into()
-    };
-    let quant_field = components::field(lang.quant(), quant_control);
+                .map(|size| {
+                    let choice = ModelChoice::new(size.id.clone(), size.label.clone());
+                    if size.installed {
+                        choice.with_note(lang.label_downloaded())
+                    } else {
+                        choice
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if quant_choices.is_empty() {
+        quant_choices = app
+            .available_models
+            .iter()
+            .filter(|model| service::model_display_name(&model.name) == profile.model)
+            .map(|model| {
+                ModelChoice::new(model.id.clone(), service::quant_for_name(&model.name))
+                    .with_note(lang.label_downloaded())
+            })
+            .collect();
+    }
+    quant_choices.sort_by(|a, b| a.label.cmp(&b.label));
+    quant_choices.dedup();
+    let quant_selected = quant_choices
+        .iter()
+        .find(|choice| choice.label == profile.quant)
+        .cloned()
+        .or_else(|| {
+            (!profile.quant.is_empty())
+                .then(|| ModelChoice::new(profile.model_id.clone(), profile.quant.clone()))
+        });
+    if quant_choices.is_empty() {
+        quant_choices.push(
+            quant_selected
+                .clone()
+                .unwrap_or_else(|| ModelChoice::new("", profile.quant.clone())),
+        );
+    }
+    let quant_field = components::field(
+        lang.quant(),
+        pick_list(quant_choices, quant_selected, Message::EditorQuant)
+            .text_size(12.5)
+            .padding([6, 8])
+            .width(Length::Fill)
+            .style(theme::pick),
+    );
 
     let mut content = column![
         section(lang.section_model()),
@@ -400,7 +548,7 @@ fn model_section(app: &App) -> Element<'_, Message> {
                                     format!("已登记本地 GGUF：{name}；尚未绑定运行配置。")
                                 }
                             }
-                            None => "尚未绑定模型运行配置；保存后仍需在模型库选择已安装模型。"
+                            None => "该量化尚未安装，无法启动；请先在 Strata 中安装这个模型。"
                                 .to_owned(),
                         }
                     } else {
@@ -409,7 +557,7 @@ fn model_section(app: &App) -> Element<'_, Message> {
                     .size(11.5)
                     .color(theme::WARNING),
                     Space::new().width(Length::Fill),
-                    if profile.source_config.is_none() {
+                    if profile.source_config.is_none() && profile.local_path.is_some() {
                         small(lang.relocate(), Message::RelocateModel)
                     } else {
                         Space::new().width(Length::Fixed(0.0)).into()
@@ -501,9 +649,8 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
     column![
         section(lang.section_runtime()),
         row![context, parallel].spacing(10),
-        alias,
+        row![alias, drafting].spacing(10),
         text(lang.alias_hint()).size(10.5).color(theme::SOFT),
-        row![drafting].width(Length::Fill),
     ]
     .spacing(8)
     .into()

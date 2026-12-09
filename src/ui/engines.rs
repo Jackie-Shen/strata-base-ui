@@ -53,7 +53,11 @@ fn page_head(app: &App) -> Element<'_, Message> {
                 .width(Length::Fill),
         ]
         .spacing(2),
-        crate::ui::locale_toggle(app),
+        row![
+            crate::ui::locale_toggle(app),
+            small(lang.check_source(), Message::CheckUpdates),
+        ]
+        .spacing(7),
     ]
     .align_y(Alignment::Start)
     .padding(Padding {
@@ -68,23 +72,19 @@ fn page_head(app: &App) -> Element<'_, Message> {
 fn directory_panel(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
 
-    let head = row![
-        column![
-            text("ENGINE DIRECTORY")
-                .size(9.5)
-                .font(crate::fonts::mono())
-                .color(theme::SOFT),
-            text(lang.engine_directory())
-                .size(17.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
-            text(lang.engine_dir_hint()).size(11.0).color(theme::MUTED),
-        ]
-        .spacing(2)
-        .width(Length::Fill),
-        row![small(lang.check_source(), Message::CheckUpdates),],
+    let head = column![
+        text("ENGINE DIRECTORY")
+            .size(9.5)
+            .font(crate::fonts::mono())
+            .color(theme::SOFT),
+        text(lang.engine_directory())
+            .size(17.0)
+            .font(crate::fonts::semibold())
+            .color(theme::TEXT),
+        text(lang.engine_dir_hint()).size(11.0).color(theme::MUTED),
     ]
-    .align_y(Alignment::Start);
+    .spacing(2)
+    .width(Length::Fill);
 
     let controls = row![
         text_input("D:\\Strata\\components", &app.settings.engine_dir)
@@ -118,10 +118,22 @@ fn family_card<'a>(app: &App, family: &'a EngineFamily) -> Element<'a, Message> 
     } else {
         "MODEL ENGINE · SHAPE Q4_LITE"
     };
+    let family_name = match family.component.as_str() {
+        "strata-engine" => lang.engine_family_qwen(),
+        "strata-q4-lite" => lang.engine_family_q4_lite(),
+        _ => family.name.as_str(),
+    };
 
     let mut head_actions = row![].spacing(7).align_y(Alignment::Center);
     if let Some(value) = &family.badge {
         head_actions = head_actions.push(badge(value.clone(), Tone::Success));
+    }
+    if family
+        .versions
+        .iter()
+        .any(|version| version.state == EngineState::Update)
+    {
+        head_actions = head_actions.push(badge(lang.label_update_available(), Tone::Warning));
     }
     head_actions = head_actions.push(small(lang.action_check_update(), Message::CheckUpdates));
 
@@ -132,7 +144,7 @@ fn family_card<'a>(app: &App, family: &'a EngineFamily) -> Element<'a, Message> 
                 .font(crate::fonts::mono())
                 .color(theme::SOFT),
             row![
-                text(&family.name)
+                text(family_name)
                     .size(17.0)
                     .font(crate::fonts::semibold())
                     .color(theme::TEXT),
@@ -227,7 +239,10 @@ fn version_row<'a>(app: &App, shared: bool, version: &'a EngineVersion) -> Eleme
 
     let actions: Element<'a, Message> = match version.state {
         EngineState::Update => row![
-            small(lang.view_plan(), Message::CheckUpdates),
+            small(
+                lang.view_plan(),
+                Message::OpenDialog(crate::app::Dialog::UpdatePlan)
+            ),
             components::primary(lang.download_install(), Message::InstallUpdate),
         ]
         .spacing(6)

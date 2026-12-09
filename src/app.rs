@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use iced::{Task, window};
 
 use crate::cli::{self, Cli, RunOptions};
+use crate::hardware;
 use crate::i18n::{Lang, Locale};
 use crate::model::*;
 use crate::platform;
@@ -21,7 +22,8 @@ pub enum Dialog {
     RemoveArg { index: usize },
     RemoveProfile,
     RemoveEngine { engine: String },
-    ImportGguf,
+    History,
+    UpdatePlan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,7 +32,6 @@ pub enum PathTarget {
     EngineDir,
     SetupModel,
     SetupEngine,
-    ImportGguf,
     RelocateModel,
 }
 
@@ -49,9 +50,13 @@ pub enum Message {
     SetLocale(Locale),
     ToggleLocale,
     Tick,
+    /// 仅用于右上角任务卡片的进度条动画，不推进业务时钟。
+    TaskPulse,
+    DownloadsPolled(Result<serde_json::Value, String>),
 
     CliReady(Option<Cli>),
     ModelsLoaded(Result<Vec<DiscoveredModel>, String>),
+    CatalogLoaded(Result<Vec<CatalogFamily>, String>),
     EnginesLoaded(Result<Vec<EngineFamily>, String>),
     ProfileSynced(Result<(), String>),
     ServiceAction,
@@ -69,6 +74,7 @@ pub enum Message {
     ServiceSettled(ServicePhase),
     TelemetryLoaded(Result<Telemetry, String>),
     CopyBaseUrl,
+    ToggleKeyVisibility,
 
     OpenDialog(Dialog),
     CloseDialog,
@@ -79,8 +85,8 @@ pub enum Message {
     RequestRemoveProfile,
     ConfirmRemoveProfile,
     EditorName(String),
-    EditorModel(String),
-    EditorQuant(String),
+    EditorModel(ModelChoice),
+    EditorQuant(ModelChoice),
     EditorContext(u32),
     EditorParallel(String),
     EditorAliases(String),
@@ -94,10 +100,6 @@ pub enum Message {
     RequestRemoveArg(usize),
     ConfirmRemoveArg,
     RelocateModel,
-
-    ImportPath(String),
-    ConfirmImport,
-    ImportPlanned(Result<serde_json::Value, String>),
 
     PickPath(PathTarget),
     PathPicked(PathTarget, Option<String>),
@@ -118,6 +120,7 @@ pub enum Message {
     ConfirmRemoveEngine,
 
     Proxy(String),
+    UpdateSource(String),
     ToggleTray(bool),
     TrayStarted(bool),
     ToggleAutostart(bool),
@@ -130,6 +133,8 @@ pub enum Message {
 
     SetupModelDir(String),
     SetupEngineDir(String),
+    RestoreSetupModelDir,
+    RestoreSetupEngineDir,
     SaveSetup,
     SkipSetup,
 
@@ -142,6 +147,36 @@ pub enum Message {
     QuitAfterStop,
     TrayAction(tray::Action),
     ExternalProbed(Option<(String, String)>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// 右上角任务通知里由 `strata downloads` 回报的真实下载进度。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TaskProgress {
+    pub percent: f32,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub speed_bps: u64,
+    pub eta_s: Option<u64>,
+    pub verifying: bool,
+}
+
+/// 右上角任务通知：启动、卸载、下载/更新等耗时操作的真实状态。
+#[derive(Debug, Clone)]
+pub struct TaskNotice {
+    pub id: u64,
+    pub title: String,
+    pub detail: String,
+    pub state: TaskState,
+    pub started: u64,
+    pub ended: Option<u64>,
+    pub progress: Option<TaskProgress>,
 }
 
 pub struct App {
@@ -159,17 +194,21 @@ pub struct App {
     pub setup: Setup,
     pub logs: Vec<LogLine>,
     pub dialog: Option<Dialog>,
-    pub import_path: String,
     pub toast: Option<(String, u64)>,
     pub tick: u64,
     pub pending_start: Option<usize>,
     pub state_dirty: bool,
     pub settings_dirty: bool,
+    pub show_key: bool,
+    pub last_update_info: Option<serde_json::Value>,
+    pub engine_update: Option<String>,
 
     pub cli: Option<Cli>,
     pub cli_state: CliState,
     pub cli_version: String,
     pub available_models: Vec<DiscoveredModel>,
+    /// Strata 的完整模型目录（家庭 + 量化），模型/量化下拉框的数据源。
+    pub catalog: Vec<CatalogFamily>,
     pub service_api_url: Option<String>,
     pub service_api_key: String,
     pub external_model: String,
@@ -185,6 +224,18 @@ pub struct App {
     pub last_update_check: Option<String>,
     pub engine_busy: bool,
     pub auto_check: bool,
+    /// 更新安装到程序目录后，成功后把引擎目录切过去。
+    pub pending_portable_engine: Option<String>,
+    /// 右上角任务通知（运行中/完成/失败）。
+    pub tasks: Vec<TaskNotice>,
+    /// 进度条动画相位，由 TaskPulse 推进。
+    pub pulse: u16,
+    task_seq: u64,
+    start_task: Option<u64>,
+    stop_task: Option<u64>,
+    unload_task: Option<u64>,
+    engine_task: Option<u64>,
+    downloads_in_flight: bool,
 }
 
 impl App {
@@ -227,9 +278,10 @@ impl App {
         let dialog = match dev_env("STRATA_DIALOG").as_deref() {
             Some("connect") => Some(Dialog::Connect),
             Some("lan") => Some(Dialog::ConfirmLan { profile: 0 }),
-            Some("import") => Some(Dialog::ImportGguf),
             Some("remove-profile") => Some(Dialog::RemoveProfile),
             Some("remove-arg") => Some(Dialog::RemoveArg { index: 0 }),
+            Some("history") => Some(Dialog::History),
+            Some("update-plan") => Some(Dialog::UpdatePlan),
             _ => None,
         };
 
@@ -255,16 +307,19 @@ impl App {
             settings,
             logs: Vec::new(),
             dialog,
-            import_path: String::new(),
             toast: None,
             tick: 0,
             pending_start: None,
             state_dirty: false,
             settings_dirty: false,
+            show_key: false,
+            last_update_info: None,
+            engine_update: None,
             cli: None,
             cli_state: CliState::Checking,
             cli_version: String::new(),
             available_models: Vec::new(),
+            catalog: Vec::new(),
             service_api_url: None,
             service_api_key: String::new(),
             external_model: String::new(),
@@ -280,9 +335,53 @@ impl App {
             last_update_check: None,
             engine_busy: false,
             auto_check: false,
+            pending_portable_engine: None,
+            tasks: Vec::new(),
+            pulse: 0,
+            task_seq: 0,
+            start_task: None,
+            stop_task: None,
+            unload_task: None,
+            engine_task: None,
+            downloads_in_flight: false,
         };
 
-        app.log(LogLevel::Info, "Strata 启动 · 正在探测受信 CLI");
+        let local = hardware::sample();
+        app.metrics.ram_used = local.ram_used_gb;
+        app.metrics.ram_total = local.ram_total_gb;
+        app.metrics.vram_total = local.vram_total_gb;
+        app.metrics.gpu = local.gpu;
+
+        // 截图/联调辅助：STRATA_TASK=running|all 预置右上角任务卡片。
+        match dev_env("STRATA_TASK").as_deref() {
+            Some("running") => {
+                let title = app.lang().task_download_runtime();
+                let id = app.begin_task(title, "Strata runtime v0.2.30".to_owned());
+                if let Some(task) = app.tasks.iter_mut().find(|task| task.id == id) {
+                    task.progress = Some(TaskProgress {
+                        percent: 42.0,
+                        done_bytes: 4_200_000_000,
+                        total_bytes: 10_000_000_000,
+                        speed_bps: 18_300_000,
+                        eta_s: Some(320),
+                        verifying: false,
+                    });
+                }
+            }
+            Some("all") => {
+                let title = app.lang().task_start();
+                let running = app.begin_task(title, "iq3_s · Qwen3.8-Flash-Next".to_owned());
+                app.finish_task(Some(running), true, "iq3_s · Qwen3.8-Flash-Next".to_owned());
+                let title = app.lang().task_download_runtime();
+                app.begin_task(title, "Strata runtime v0.2.30".to_owned());
+                let title = app.lang().task_unload();
+                let failed = app.begin_task(title, "qwen4-35b-a3b-ud-q4_k_xl".to_owned());
+                app.finish_task(Some(failed), false, "VRAM busy".to_owned());
+            }
+            _ => {}
+        }
+
+        app.log(LogLevel::Info, "Strata 启动 · 正在探测 Strata 运行时");
         app.log(
             if tray_active {
                 LogLevel::Ok
@@ -299,9 +398,10 @@ impl App {
             app.log(LogLevel::Info, "首次启动 · 等待选择模型与引擎目录");
         }
 
+        let probe_root = app.settings.portable_root();
         let probe = Task::perform(
-            async {
-                match cli::discover() {
+            async move {
+                match cli::discover(probe_root.as_deref()) {
                     Some(candidate) => Cli::probe(candidate).await,
                     None => None,
                 }
@@ -343,6 +443,115 @@ impl App {
         self.toast = Some((text.into(), self.tick));
     }
 
+    /// 开始一个右上角任务卡片，返回任务 id。
+    pub fn begin_task(&mut self, title: impl Into<String>, detail: impl Into<String>) -> u64 {
+        self.task_seq = self.task_seq.wrapping_add(1);
+        let id = self.task_seq;
+        self.tasks.push(TaskNotice {
+            id,
+            title: title.into(),
+            detail: detail.into(),
+            state: TaskState::Running,
+            started: self.tick,
+            ended: None,
+            progress: None,
+        });
+        // 同时最多保留 4 条；优先挤掉已经结束的旧任务。
+        while self.tasks.len() > 4 {
+            match self
+                .tasks
+                .iter()
+                .position(|task| task.state != TaskState::Running)
+            {
+                Some(index) => {
+                    self.tasks.remove(index);
+                }
+                None => break,
+            }
+        }
+        id
+    }
+
+    /// 结束任务卡片；id 为空或任务已被清理时安全忽略。
+    pub fn finish_task(&mut self, id: Option<u64>, ok: bool, detail: impl Into<String>) {
+        let Some(id) = id else {
+            return;
+        };
+        if let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) {
+            task.state = if ok {
+                TaskState::Done
+            } else {
+                TaskState::Failed
+            };
+            task.detail = detail.into();
+            task.ended = Some(self.tick);
+        }
+    }
+
+    pub fn tasks_active(&self) -> bool {
+        self.tasks
+            .iter()
+            .any(|task| task.state == TaskState::Running)
+    }
+
+    /// 把 `strata downloads list` 的活动条目挂到下载类任务卡片上。
+    fn apply_download_progress(&mut self, value: &serde_json::Value) {
+        let Some(items) = value.get("items").and_then(serde_json::Value::as_array) else {
+            return;
+        };
+        fn state(item: &serde_json::Value) -> &str {
+            item.get("state")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+        }
+        let item = items
+            .iter()
+            .rev()
+            .find(|item| matches!(state(item), "running" | "verifying"))
+            .or_else(|| items.iter().rev().find(|item| state(item) == "queued"));
+        let Some(item) = item else {
+            // 队列里没有活动下载了：退回不定进度，把“加载模型/启动实例”阶段如实展示。
+            let start = self.lang().task_start();
+            let runtime = self.lang().task_download_runtime();
+            if let Some(task) = self.tasks.iter_mut().rev().find(|task| {
+                task.state == TaskState::Running && (task.title == start || task.title == runtime)
+            }) {
+                task.progress = None;
+            }
+            return;
+        };
+
+        let progress = TaskProgress {
+            percent: item
+                .get("percent")
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(0.0) as f32,
+            done_bytes: item
+                .get("done_bytes")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            total_bytes: item
+                .get("total_bytes")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            speed_bps: item
+                .get("speed_bps")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            eta_s: item.get("eta_s").and_then(serde_json::Value::as_u64),
+            verifying: item.get("phase").and_then(serde_json::Value::as_str) == Some("verifying")
+                || state(item) == "verifying",
+        };
+
+        let start = self.lang().task_start();
+        let runtime = self.lang().task_download_runtime();
+        if let Some(task) = self.tasks.iter_mut().rev().find(|task| {
+            task.state == TaskState::Running && (task.title == start || task.title == runtime)
+        }) {
+            task.progress = Some(progress);
+        }
+    }
+
     pub fn log(&mut self, level: LogLevel, text: impl Into<String>) {
         if self.logs.len() >= 200 {
             self.logs.remove(0);
@@ -365,6 +574,64 @@ impl App {
     pub fn selected_profile_mut(&mut self) -> &mut Profile {
         let index = self.selected.min(self.profiles.len().saturating_sub(1));
         &mut self.profiles[index]
+    }
+
+    /// 把一个已安装模型绑定到当前配置（来源配置、引擎、上下文等）。
+    fn bind_model(&mut self, model: &DiscoveredModel) {
+        let need_profile_id = self.selected_profile().cli_profile.trim().is_empty();
+        let profile_id = self.selected_profile().id;
+        let unique = if need_profile_id {
+            self.unique_cli_profile(&profile_id_for(&model.id), profile_id)
+        } else {
+            String::new()
+        };
+        let profile = self.selected_profile_mut();
+        profile.model = service::model_display_name(&model.name);
+        profile.model_id = if model.model_id.is_empty() {
+            model.id.clone()
+        } else {
+            model.model_id.clone()
+        };
+        profile.source_config = Some(model.source_config.clone());
+        profile.local_path = None;
+        profile.quant = service::quant_for_name(&model.name);
+        if let Some(tokens) = model.context_tokens {
+            profile.context = (tokens / 1024).max(1);
+        }
+        profile.aliases = model.aliases.clone();
+        profile.api_key = model.api_key.clone();
+        profile.key_dirty = true;
+        profile.drafting = model.drafting;
+        profile.missing = false;
+        profile.engine_component = model.engine_component.clone();
+        if need_profile_id {
+            profile.cli_profile = unique;
+        }
+    }
+
+    /// 选中目录里的一个量化：已安装则绑定其运行配置，未安装则保留为草稿（不可启动）。
+    fn select_catalog_size(&mut self, family: &CatalogFamily, size: &CatalogSize) {
+        let installed = self
+            .available_models
+            .iter()
+            .find(|model| model.id.eq_ignore_ascii_case(&size.id))
+            .cloned();
+        if let Some(model) = installed {
+            self.bind_model(&model);
+            let profile = self.selected_profile_mut();
+            profile.model = family.title.clone();
+            profile.quant = size.label.clone();
+            profile.model_id = size.id.clone();
+        } else {
+            let profile = self.selected_profile_mut();
+            profile.model = family.title.clone();
+            profile.quant = size.label.clone();
+            profile.model_id = size.id.clone();
+            profile.source_config = None;
+            profile.local_path = None;
+            profile.missing = false;
+            profile.aliases.clear();
+        }
     }
 
     pub fn client_base_url(&self) -> Option<String> {
@@ -418,6 +685,7 @@ impl App {
         self.settings.locale = self.locale;
         storage::save_settings(&self.settings);
         storage::save_profiles(&mut self.profiles);
+        self.refresh_engine_usage();
         self.state_dirty = false;
         self.settings_dirty = false;
     }
@@ -433,7 +701,12 @@ impl App {
                     None
                 }
             },
-            components_dir: Some(self.settings.engine_dir.clone()),
+            components_dir: Some(self.settings.components_dir().to_string_lossy().to_string()),
+            install_dir: Some(self.settings.install_root().to_string_lossy().to_string()),
+            data_root: self
+                .settings
+                .portable_root()
+                .map(|root| root.to_string_lossy().to_string()),
             proxy: Some(self.settings.proxy.clone()),
             api_key: None,
         }
@@ -472,6 +745,92 @@ impl App {
         )
     }
 
+    fn apply_catalog(&mut self, mut families: Vec<CatalogFamily>) {
+        let installed: HashSet<String> = self
+            .available_models
+            .iter()
+            .map(|model| model.id.to_ascii_lowercase())
+            .collect();
+        for family in &mut families {
+            for size in &mut family.sizes {
+                if installed.contains(&size.id.to_ascii_lowercase()) {
+                    size.installed = true;
+                }
+            }
+        }
+
+        for profile in &mut self.profiles {
+            if profile.dirty {
+                continue;
+            }
+            let installed_id = profile.source_config.as_deref().and_then(|source| {
+                self.available_models
+                    .iter()
+                    .find(|model| service::same_source(&model.source_config, source))
+                    .map(|model| model.id.clone())
+            });
+            let family = installed_id
+                .as_deref()
+                .and_then(|id| {
+                    families.iter().find(|family| {
+                        family
+                            .sizes
+                            .iter()
+                            .any(|size| size.id.eq_ignore_ascii_case(id))
+                    })
+                })
+                .or_else(|| {
+                    families.iter().find(|family| {
+                        !profile.model_id.is_empty()
+                            && family
+                                .sizes
+                                .iter()
+                                .any(|size| size.id.eq_ignore_ascii_case(&profile.model_id))
+                    })
+                })
+                .or_else(|| {
+                    families
+                        .iter()
+                        .find(|family| family.title.eq_ignore_ascii_case(&profile.model))
+                })
+                .or_else(|| {
+                    // 量化名只有在目录里唯一时才可用来反查，避免 `UD-Q4_K_XL` 同时命中两个家庭。
+                    if profile.quant.is_empty() {
+                        return None;
+                    }
+                    let mut matches = families.iter().filter(|family| {
+                        family
+                            .sizes
+                            .iter()
+                            .any(|size| size.label.eq_ignore_ascii_case(&profile.quant))
+                    });
+                    let first = matches.next()?;
+                    matches.next().is_none().then_some(first)
+                });
+            let Some(family) = family else {
+                continue;
+            };
+            let title = family.title.clone();
+            let quant = family
+                .sizes
+                .iter()
+                .find(|size| size.label.eq_ignore_ascii_case(&profile.quant))
+                .map(|size| size.label.clone());
+            if profile.model != title {
+                profile.model = title;
+                self.state_dirty = true;
+            }
+            if let Some(quant) = quant {
+                if profile.quant != quant {
+                    profile.quant = quant;
+                    self.state_dirty = true;
+                }
+            }
+        }
+
+        self.catalog = families;
+    }
+
     fn apply_models(&mut self, models: Vec<DiscoveredModel>) {
         let model_dir_exists = std::path::Path::new(&self.settings.model_dir).is_dir();
         if !self.settings.setup_done || !model_dir_exists {
@@ -493,17 +852,22 @@ impl App {
             if profile.dirty {
                 continue;
             }
-            if let Some(model) = models.iter().find(|model| model.source_config == source) {
-                profile.model = model.name.clone();
+            if let Some(model) = models
+                .iter()
+                .find(|model| service::same_source(&model.source_config, source))
+            {
+                profile.model = service::model_display_name(&model.name);
                 profile.quant = service::quant_for_name(&model.name);
                 profile.model_id = if model.model_id.is_empty() {
                     model.id.clone()
                 } else {
                     model.model_id.clone()
                 };
+                profile.engine_component = model.engine_component.clone();
             }
         }
         self.available_models = models.clone();
+        self.refresh_engine_usage();
         if models.is_empty() {
             if self.profiles.is_empty() {
                 self.profiles.push(service::blank_profile(1));
@@ -511,10 +875,70 @@ impl App {
             return;
         }
 
+        // 迁移/换目录后，旧 source_config 会和新路径指向同一个模型，导致每次启动都追加一份。
+        // 按 model_id 去重，并把旧路径修正到当前模型目录。
+        {
+            let current_keys: HashSet<String> = models
+                .iter()
+                .map(|model| service::source_key(&model.source_config))
+                .collect();
+            let mut seen = HashSet::new();
+            let mut deduped = Vec::new();
+            let mut renumber = Vec::new();
+            for mut profile in self.profiles.drain(..) {
+                if profile.source_config.is_some() && !profile.model_id.trim().is_empty() {
+                    let key = profile.model_id.to_ascii_lowercase();
+                    if !seen.insert(key) {
+                        continue;
+                    }
+                }
+                if profile.source_config.is_some() && !profile.model_id.trim().is_empty() {
+                    if let Some(model) = models.iter().find(|model| {
+                        !model.model_id.is_empty()
+                            && model.model_id.eq_ignore_ascii_case(&profile.model_id)
+                    }) {
+                        let is_current =
+                            current_keys.contains(&service::source_key(&model.source_config));
+                        if is_current {
+                            profile.source_config = Some(model.source_config.clone());
+                            profile.missing = !std::path::Path::new(&model.source_config).is_file();
+                        }
+                    }
+                }
+                // 自动追加时留下的 `-<id>` 后缀在去重后没有意义，恢复干净名称。
+                let suffix = format!("-{}", profile.id);
+                if let Some(stripped) = profile.name.strip_suffix(&suffix) {
+                    if !stripped.is_empty() {
+                        profile.name = stripped.to_owned();
+                        renumber.push(deduped.len());
+                    }
+                }
+                deduped.push(profile);
+            }
+
+            // 自动追加时端口也按 id 顺延；去重后重新从 8080 分配，避免留下 8083/8084。
+            let mut used: HashSet<u16> = deduped
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !renumber.contains(index))
+                .filter_map(|(_, profile)| profile.port.trim().parse::<u16>().ok())
+                .collect();
+            let mut next = 8080u16;
+            for index in renumber {
+                while used.contains(&next) {
+                    next += 1;
+                }
+                deduped[index].port = next.to_string();
+                used.insert(next);
+            }
+            self.profiles = deduped;
+        }
+
         let existing: HashSet<String> = self
             .profiles
             .iter()
-            .filter_map(|profile| profile.source_config.clone())
+            .filter_map(|profile| profile.source_config.as_deref())
+            .map(service::source_key)
             .collect();
         let has_real = self
             .profiles
@@ -533,7 +957,7 @@ impl App {
             let mut added = 0u64;
             for profile in service::profiles_from_models(&models) {
                 let source = profile.source_config.clone().unwrap_or_default();
-                if source.is_empty() || existing.contains(&source) {
+                if source.is_empty() || existing.contains(&service::source_key(&source)) {
                     continue;
                 }
                 added += 1;
@@ -549,7 +973,128 @@ impl App {
         if self.selected >= self.profiles.len() {
             self.selected = 0;
         }
+        self.refresh_engine_usage();
         self.state_dirty = true;
+    }
+
+    /// 引擎卡片底部要显示“模型库中 n 个配置使用此引擎”；数据来自模型运行配置的 exe 组件名。
+    fn refresh_engine_usage(&mut self) {
+        for family in &mut self.engines {
+            family.used_by = self
+                .profiles
+                .iter()
+                .filter(|profile| profile.engine_component == family.component)
+                .count();
+        }
+    }
+
+    /// 把 `update --check` 的候选版本注入引擎列表，让“有可用更新”和更新行动作可见。
+    fn apply_update_info(&mut self, value: &serde_json::Value) {
+        let (summary, update) = summarize_update(value);
+        self.last_update_info = Some(value.clone());
+        self.engine_update = update.then_some(summary);
+
+        for family in &mut self.engines {
+            family
+                .versions
+                .retain(|version| version.state != EngineState::Update);
+        }
+
+        if let Some(engine) = value.get("engine") {
+            let installed = engine
+                .pointer("/installed/version")
+                .and_then(serde_json::Value::as_str);
+            let offered = engine
+                .pointer("/offered/version")
+                .and_then(serde_json::Value::as_str);
+            if let (Some(offered), Some(installed)) = (offered, installed)
+                && offered != installed
+                && let Some(family) = self.engines.iter_mut().find(|family| family.shared)
+            {
+                let details = engine.get("offered");
+                let backend = details
+                    .and_then(|value| value.get("backend"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_uppercase();
+                let platform = details
+                    .and_then(|value| value.get("platform"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let bytes = details
+                    .and_then(|value| value.get("size"))
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                family.versions.insert(
+                    0,
+                    EngineVersion {
+                        raw: offered.to_owned(),
+                        version: format!("v{offered}"),
+                        state: EngineState::Update,
+                        detail: format!("{backend} · {platform}"),
+                        note: format!(
+                            "下载 {} · 更新前需停止当前服务 · 更新后保留 v{installed} 以便回滚",
+                            format_bytes(bytes)
+                        ),
+                        size: format_bytes(bytes),
+                    },
+                );
+            }
+        }
+
+        if let Some(shapes) = value
+            .get("shape_engines")
+            .and_then(serde_json::Value::as_array)
+        {
+            for shape in shapes {
+                let Some(component) = shape.get("component").and_then(serde_json::Value::as_str)
+                else {
+                    continue;
+                };
+                let Some(installed) = shape.get("installed").and_then(serde_json::Value::as_str)
+                else {
+                    continue;
+                };
+                let Some(offered) = shape.get("offered").and_then(serde_json::Value::as_str) else {
+                    continue;
+                };
+                if offered == installed {
+                    continue;
+                }
+                let Some(family) = self
+                    .engines
+                    .iter_mut()
+                    .find(|family| family.component == component)
+                else {
+                    continue;
+                };
+                let bytes = shape
+                    .get("download_bytes")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let detail = family
+                    .versions
+                    .first()
+                    .map(|version| version.detail.clone())
+                    .unwrap_or_default();
+                family.versions.insert(
+                    0,
+                    EngineVersion {
+                        raw: offered.to_owned(),
+                        version: format!("v{offered}"),
+                        state: EngineState::Update,
+                        detail,
+                        note: format!(
+                            "下载 {} · 只影响使用该几何的模型 · 回滚后仍保留 v{installed}",
+                            format_bytes(bytes)
+                        ),
+                        size: format_bytes(bytes),
+                    },
+                );
+            }
+        }
+
+        self.refresh_engine_usage();
     }
 
     fn load_remote(&self) -> Task<Message> {
@@ -584,6 +1129,20 @@ impl App {
                 },
                 Message::EnginesLoaded,
             ),
+            Task::perform(
+                {
+                    let cli = cli.clone();
+                    let mut options = options.clone();
+                    options.timeout = Duration::from_secs(120);
+                    async move {
+                        cli.catalog(&options)
+                            .await
+                            .map(|value| service::catalog_families(&value))
+                            .map_err(|error| error.message)
+                    }
+                },
+                Message::CatalogLoaded,
+            ),
         ])
     }
 
@@ -609,8 +1168,8 @@ impl App {
             return Task::none();
         }
         let Some(cli) = self.cli.clone() else {
-            self.toast("未找到受信 Strata CLI，请先安装或设置 STRATA_CLI");
-            self.log(LogLevel::Warn, "start blocked · CLI not found");
+            self.toast("未找到 Strata 运行时，请先安装或设置 STRATA_CLI");
+            self.log(LogLevel::Warn, "start blocked · runtime not found");
             return Task::none();
         };
         let Some(profile) = self.profiles.get(index).cloned() else {
@@ -636,11 +1195,16 @@ impl App {
             return Task::none();
         }
 
+        let title = self.lang().task_start();
+        let detail = format!("{} · {}", profile.name, profile.model);
+        let id = self.begin_task(title, detail);
+        self.start_task = Some(id);
+
         self.dialog = None;
         self.service_profile = Some(index);
         self.phase = ServicePhase::Starting;
         self.scenario = Scenario::Loading;
-        self.metrics = Metrics::blank();
+        self.reset_metrics();
         self.engine_version.clear();
         self.uptime_secs = 0;
         self.log(
@@ -721,6 +1285,12 @@ impl App {
             return Task::none();
         }
         if self.demo_mode() {
+            let detail = self
+                .running_profile()
+                .map(|profile| profile.name.clone())
+                .unwrap_or_default();
+            let title = self.lang().task_stop();
+            self.stop_task = Some(self.begin_task(title, detail));
             self.phase = ServicePhase::Stopping;
             self.log(LogLevel::Info, "stop requested · demo mode");
             self.toast(self.lang().toast_stopped());
@@ -734,6 +1304,8 @@ impl App {
             self.phase = ServicePhase::Stopped;
             return Task::none();
         };
+        let title = self.lang().task_stop();
+        self.stop_task = Some(self.begin_task(title, profile.name.clone()));
         self.pending_start = pending;
         self.phase = ServicePhase::Stopping;
         self.log(
@@ -782,7 +1354,7 @@ impl App {
                     self.metrics = Metrics::default();
                     self.uptime_secs = 5056;
                 } else {
-                    self.metrics = Metrics::blank();
+                    self.reset_metrics();
                     self.uptime_secs = 0;
                 }
                 Task::none()
@@ -801,6 +1373,17 @@ impl App {
                 self.update(Message::SetLocale(locale))
             }
             Message::Tick => self.on_tick(),
+            Message::TaskPulse => {
+                self.pulse = self.pulse.wrapping_add(1);
+                Task::none()
+            }
+            Message::DownloadsPolled(result) => {
+                self.downloads_in_flight = false;
+                if let Ok(value) = result {
+                    self.apply_download_progress(&value);
+                }
+                Task::none()
+            }
 
             Message::CliReady(result) => match result {
                 Some(cli) => {
@@ -808,7 +1391,11 @@ impl App {
                     self.cli_version = cli.version.clone();
                     self.log(
                         LogLevel::Ok,
-                        format!("CLI ready · {} · {}", cli.version, cli.launcher.display()),
+                        format!(
+                            "Runtime ready · {} · {}",
+                            cli.version,
+                            cli.launcher.display()
+                        ),
                     );
                     self.cli = Some(cli);
                     if self.service_api_url.is_none() || self.phase == ServicePhase::External {
@@ -839,7 +1426,7 @@ impl App {
                     self.cli_state = CliState::Missing;
                     self.log(
                         LogLevel::Warn,
-                        "CLI not found · 可设置 STRATA_CLI 指向 strata.exe 或 strata.cmd",
+                        "Runtime not found · 可设置 STRATA_CLI 指向 strata.exe 或 strata.cmd",
                     );
                     self.toast("未找到受信 Strata CLI");
                     Task::none()
@@ -850,6 +1437,10 @@ impl App {
                     Ok(models) => {
                         let count = models.len();
                         self.apply_models(models);
+                        if !self.catalog.is_empty() {
+                            let catalog = self.catalog.clone();
+                            self.apply_catalog(catalog);
+                        }
                         self.log(LogLevel::Info, format!("models loaded · {count}"));
                     }
                     Err(error) => {
@@ -867,6 +1458,22 @@ impl App {
                 }
                 Task::none()
             }
+            Message::CatalogLoaded(result) => {
+                match result {
+                    Ok(families) => {
+                        let count = families.len();
+                        self.apply_catalog(families);
+                        self.log(LogLevel::Info, format!("catalog loaded · {count} families"));
+                    }
+                    Err(error) => {
+                        self.log(LogLevel::Warn, format!("catalog load failed · {error}"));
+                    }
+                }
+                if self.state_dirty {
+                    self.persist();
+                }
+                Task::none()
+            }
             Message::EnginesLoaded(result) => {
                 match result {
                     Ok(engines) => {
@@ -875,6 +1482,11 @@ impl App {
                             format!("engines loaded · {} families", engines.len()),
                         );
                         self.engines = engines;
+                        if let Some(info) = self.last_update_info.clone() {
+                            self.apply_update_info(&info);
+                        } else {
+                            self.refresh_engine_usage();
+                        }
                         self.engine_busy = false;
                     }
                     Err(error) => {
@@ -901,8 +1513,8 @@ impl App {
                 }
                 ServicePhase::Ready | ServicePhase::Unready => self.stop_now(None),
                 ServicePhase::Stopped | ServicePhase::Unknown => {
-                    let index = self.selected;
-                    self.begin_start(index)
+                    let index = self.service_profile.unwrap_or(self.selected);
+                    self.begin_start(index.min(self.profiles.len().saturating_sub(1)))
                 }
                 _ => Task::none(),
             },
@@ -935,11 +1547,19 @@ impl App {
                 };
                 self.phase = ServicePhase::Starting;
                 self.scenario = Scenario::Loading;
-                self.metrics = Metrics::blank();
+                self.reset_metrics();
                 self.engine_version.clear();
                 self.uptime_secs = 0;
                 self.log(LogLevel::Info, "restart requested · owned instance");
                 if self.demo_mode() {
+                    let detail = self
+                        .profiles
+                        .get(index)
+                        .map(|profile| profile.name.clone())
+                        .unwrap_or_default();
+                    let title = self.lang().task_restart();
+                    let id = self.begin_task(title, detail);
+                    self.start_task = Some(id);
                     return self.service_task(ServicePhase::Ready, 900);
                 }
                 let Some(cli) = self.cli.clone() else {
@@ -948,6 +1568,9 @@ impl App {
                 let Some(profile) = self.profiles.get(index).cloned() else {
                     return Task::none();
                 };
+                let title = self.lang().task_restart();
+                let id = self.begin_task(title, format!("{} · {}", profile.name, profile.model));
+                self.start_task = Some(id);
                 self.service_api_key = profile.api_key.trim().to_owned();
                 let mut options = self.long_options();
                 if !self.service_api_key.is_empty() {
@@ -1007,6 +1630,13 @@ impl App {
                     return Task::none();
                 };
                 let key = self.service_api_key.clone();
+                let detail = self
+                    .service_profile
+                    .and_then(|index| self.profiles.get(index))
+                    .map(|profile| profile.name.clone())
+                    .unwrap_or_default();
+                let title = self.lang().task_unload();
+                self.unload_task = Some(self.begin_task(title, detail));
                 self.log(LogLevel::Info, "unload requested");
                 Task::perform(
                     async move { telemetry::unload(&url, &key).await },
@@ -1016,12 +1646,17 @@ impl App {
             Message::Unloaded(result) => {
                 match result {
                     Ok(()) => {
+                        let detail = self.lang().task_unloaded_detail().to_owned();
+                        let id = self.unload_task.take();
+                        self.finish_task(id, true, detail);
                         self.phase = ServicePhase::Unready;
                         self.scenario = Scenario::Loading;
                         self.toast(self.lang().action_unload());
                         self.log(LogLevel::Ok, "model unloaded · instance still owned");
                     }
                     Err(error) => {
+                        let id = self.unload_task.take();
+                        self.finish_task(id, false, error.clone());
                         self.toast(error.clone());
                         self.log(LogLevel::Warn, format!("unload failed · {error}"));
                     }
@@ -1031,6 +1666,13 @@ impl App {
             Message::ServiceStarted { profile, result } => {
                 match result {
                     Ok(info) => {
+                        let detail = self
+                            .profiles
+                            .get(profile)
+                            .map(|item| item.name.clone())
+                            .unwrap_or_default();
+                        let id = self.start_task.take();
+                        self.finish_task(id, true, detail);
                         self.service_profile = Some(profile);
                         let model_ready = info.model_state == "ready" || info.generation_ready;
                         self.phase = if info.state == "starting" {
@@ -1056,7 +1698,7 @@ impl App {
                             self.service_child_pid = Some(info.child_pid as u32);
                         }
                         self.uptime_secs = 0;
-                        self.metrics = Metrics::blank();
+                        self.reset_metrics();
                         self.scenario = Scenario::Ready;
                         self.telemetry_failures = 0;
                         self.toast(self.lang().service_ready());
@@ -1071,6 +1713,8 @@ impl App {
                         );
                     }
                     Err(error) => {
+                        let id = self.start_task.take();
+                        self.finish_task(id, false, error.clone());
                         self.phase = ServicePhase::Stopped;
                         self.scenario = Scenario::Stopped;
                         self.service_api_url = None;
@@ -1079,7 +1723,7 @@ impl App {
                         self.service_owner.clear();
                         self.service_child_pid = None;
                         self.engine_version.clear();
-                        self.metrics = Metrics::blank();
+                        self.reset_metrics();
                         self.uptime_secs = 0;
                         self.toast(error.clone());
                         self.log(LogLevel::Error, format!("start failed · {error}"));
@@ -1089,6 +1733,9 @@ impl App {
             }
             Message::ServiceStopped(result) => match result {
                 Ok(info) => {
+                    let detail = self.lang().task_stopped_detail().to_owned();
+                    let id = self.stop_task.take();
+                    self.finish_task(id, true, detail);
                     if let Some(error) = info.error {
                         self.log(LogLevel::Warn, format!("stop result · {error}"));
                     }
@@ -1100,7 +1747,7 @@ impl App {
                     self.service_owner.clear();
                     self.service_child_pid = None;
                     self.engine_version.clear();
-                    self.metrics = Metrics::blank();
+                    self.reset_metrics();
                     self.log(LogLevel::Info, "service stopped · port released");
                     if let Some(index) = self.pending_start.take() {
                         self.begin_start(index)
@@ -1109,6 +1756,8 @@ impl App {
                     }
                 }
                 Err(error) => {
+                    let id = self.stop_task.take();
+                    self.finish_task(id, false, error.clone());
                     self.phase = ServicePhase::Unknown;
                     self.pending_start = None;
                     self.log(LogLevel::Warn, format!("stop failed · {error}"));
@@ -1159,7 +1808,7 @@ impl App {
                             self.service_owner.clear();
                             self.service_child_pid = None;
                             self.engine_version.clear();
-                            self.metrics = Metrics::blank();
+                            self.reset_metrics();
                             self.uptime_secs = 0;
                         } else if info.state == "starting" {
                             self.phase = ServicePhase::Starting;
@@ -1177,10 +1826,16 @@ impl App {
             Message::ServiceSettled(target) => {
                 self.phase = target;
                 if target == ServicePhase::Stopped {
+                    let id = self.stop_task.take();
+                    self.finish_task(id, true, String::new());
                     self.scenario = Scenario::Stopped;
                     if let Some(index) = self.pending_start.take() {
                         return self.begin_start(index);
                     }
+                }
+                if target == ServicePhase::Ready {
+                    let id = self.start_task.take();
+                    self.finish_task(id, true, String::new());
                 }
                 Task::none()
             }
@@ -1235,13 +1890,21 @@ impl App {
                 self.toast(self.lang().toast_copied());
                 iced::clipboard::write(url)
             }
+            Message::ToggleKeyVisibility => {
+                self.show_key = !self.show_key;
+                Task::none()
+            }
 
             Message::OpenDialog(dialog) => {
+                if matches!(dialog, Dialog::Connect) {
+                    self.show_key = false;
+                }
                 self.dialog = Some(dialog);
                 Task::none()
             }
             Message::CloseDialog => {
                 self.dialog = None;
+                self.show_key = false;
                 Task::none()
             }
 
@@ -1263,24 +1926,60 @@ impl App {
                 self.profiles.push(profile);
                 self.selected = self.profiles.len() - 1;
                 self.state_dirty = true;
+                self.refresh_engine_usage();
                 self.toast(self.lang().toast_created());
                 Task::none()
             }
             Message::SaveProfile => {
                 let profile = self.selected_profile();
-                if profile.port.trim().parse::<u16>().is_err() {
+                if profile.name.trim().is_empty() {
+                    self.toast("配置名称不能为空");
+                    return Task::none();
+                }
+                let port_ok = profile
+                    .port
+                    .trim()
+                    .parse::<u16>()
+                    .map(|value| value >= 1)
+                    .unwrap_or(false);
+                if !port_ok {
                     self.toast("监听端口必须是 1–65535");
                     return Task::none();
                 }
-                if profile
+                let parallel_ok = profile
                     .parallel
                     .trim()
                     .parse::<u16>()
-                    .map(|value| value == 0)
-                    .unwrap_or(true)
-                {
-                    self.toast("并发请求必须是正整数");
+                    .map(|value| (1..=16).contains(&value))
+                    .unwrap_or(false);
+                if !parallel_ok {
+                    self.toast("并发请求必须是 1–16 的整数");
                     return Task::none();
+                }
+                let mut seen = HashSet::new();
+                let invalid_args = profile.user_args.iter().any(|arg| {
+                    let key = arg.key.trim();
+                    if key.is_empty() {
+                        return !arg.value.trim().is_empty();
+                    }
+                    !valid_extra_flag(key)
+                        || RESERVED_EXTRA_FLAGS.contains(&key.to_ascii_lowercase().as_str())
+                        || !seen.insert(key.to_ascii_lowercase())
+                });
+                if invalid_args {
+                    self.toast(self.lang().extra_invalid());
+                    return Task::none();
+                }
+                {
+                    let profile = self.selected_profile_mut();
+                    profile.name = profile.name.trim().to_owned();
+                    profile
+                        .user_args
+                        .retain(|arg| !arg.key.trim().is_empty() || !arg.value.trim().is_empty());
+                    for arg in &mut profile.user_args {
+                        arg.key = arg.key.trim().to_owned();
+                        arg.value = arg.value.trim().to_owned();
+                    }
                 }
                 let name;
                 {
@@ -1312,6 +2011,10 @@ impl App {
                 );
                 if let Some(cli) = self.cli.clone() {
                     let profile = self.selected_profile().clone();
+                    if profile.source_config.is_none() && profile.local_path.is_none() {
+                        self.toast("配置已保存为草稿；选择已安装的模型后才能启动");
+                        return Task::none();
+                    }
                     let options = self.run_options();
                     return Task::perform(
                         async move {
@@ -1374,48 +2077,63 @@ impl App {
                 self.touch();
                 Task::none()
             }
-            Message::EditorModel(value) => {
-                if let Some(model) = self
-                    .available_models
+            Message::EditorModel(choice) => {
+                if let Some(family) = self
+                    .catalog
                     .iter()
-                    .find(|model| model.id == value || model.name == value)
+                    .find(|family| family.family == choice.id)
                     .cloned()
                 {
-                    let need_profile_id = self.selected_profile().cli_profile.trim().is_empty();
-                    let profile_id = self.selected_profile().id;
-                    let unique = if need_profile_id {
-                        self.unique_cli_profile(&profile_id_for(&model.id), profile_id)
-                    } else {
-                        String::new()
-                    };
-                    let profile = self.selected_profile_mut();
-                    profile.model = model.name.clone();
-                    profile.model_id = if model.model_id.is_empty() {
-                        model.id.clone()
-                    } else {
-                        model.model_id.clone()
-                    };
-                    profile.source_config = Some(model.source_config.clone());
-                    profile.quant = service::quant_for_name(&model.name);
-                    if let Some(tokens) = model.context_tokens {
-                        profile.context = (tokens / 1024).max(1);
+                    let current_quant = self.selected_profile().quant.clone();
+                    let size = family
+                        .sizes
+                        .iter()
+                        .find(|size| size.installed && size.label == current_quant)
+                        .or_else(|| family.sizes.iter().find(|size| size.installed))
+                        .or_else(|| family.sizes.iter().find(|size| size.label == current_quant))
+                        .or_else(|| family.sizes.first())
+                        .cloned();
+                    if let Some(size) = size {
+                        self.select_catalog_size(&family, &size);
                     }
-                    profile.aliases = model.aliases.clone();
-                    profile.api_key = model.api_key.clone();
-                    profile.key_dirty = true;
-                    profile.drafting = model.drafting;
-                    profile.missing = false;
-                    if need_profile_id {
-                        profile.cli_profile = unique;
-                    }
+                } else if let Some(model) = self
+                    .available_models
+                    .iter()
+                    .find(|model| {
+                        model.id == choice.id
+                            || model.name == choice.label
+                            || service::model_display_name(&model.name) == choice.label
+                    })
+                    .cloned()
+                {
+                    self.bind_model(&model);
                 } else {
-                    self.selected_profile_mut().model = value;
+                    self.selected_profile_mut().model = choice.label;
                 }
                 self.touch();
+                self.refresh_engine_usage();
                 Task::none()
             }
-            Message::EditorQuant(value) => {
-                self.selected_profile_mut().quant = value;
+            Message::EditorQuant(choice) => {
+                let family = self
+                    .catalog
+                    .iter()
+                    .find(|family| family.sizes.iter().any(|size| size.id == choice.id))
+                    .cloned();
+                if let Some(family) = family {
+                    let size = family
+                        .sizes
+                        .iter()
+                        .find(|size| size.id == choice.id)
+                        .cloned();
+                    if let Some(size) = size {
+                        self.select_catalog_size(&family, &size);
+                        self.refresh_engine_usage();
+                        self.touch();
+                        return Task::none();
+                    }
+                }
+                self.selected_profile_mut().quant = choice.label;
                 self.touch();
                 Task::none()
             }
@@ -1501,90 +2219,15 @@ impl App {
                     .local_path
                     .clone()
                     .or_else(|| profile.source_config.clone())
-                    .unwrap_or_else(|| self.import_path.clone());
+                    .unwrap_or_default();
                 Task::perform(platform::pick_gguf(start), |path| {
                     Message::PathPicked(PathTarget::RelocateModel, path)
                 })
             }
 
-            Message::ImportPath(value) => {
-                self.import_path = value;
-                Task::none()
-            }
-            Message::ConfirmImport => {
-                self.dialog = None;
-                let Some(cli) = self.cli.clone() else {
-                    self.toast(self.lang().import_pending());
-                    return Task::none();
-                };
-                let path = self.import_path.clone();
-                if path.trim().is_empty() {
-                    self.toast(self.lang().import_path());
-                    return Task::none();
-                }
-                self.log(LogLevel::Info, format!("gguf import plan · {path}"));
-                let options = self.long_options();
-                Task::perform(
-                    async move {
-                        cli.models_import_plan(&path, &options)
-                            .await
-                            .map_err(|error| error.message)
-                    },
-                    Message::ImportPlanned,
-                )
-            }
-            Message::ImportPlanned(result) => {
-                match result {
-                    Ok(value) => {
-                        let ok = value
-                            .get("ok")
-                            .and_then(serde_json::Value::as_bool)
-                            .unwrap_or(false);
-                        if !ok {
-                            let message = service::engine_error(&value)
-                                .unwrap_or_else(|| "GGUF 预检未通过".to_owned());
-                            self.log(LogLevel::Warn, format!("gguf plan rejected · {message}"));
-                            self.toast(message);
-                            return Task::none();
-                        }
-                        self.log(LogLevel::Ok, "gguf plan · ok");
-                        let path = self.import_path.clone();
-                        if self
-                            .profiles
-                            .iter()
-                            .any(|profile| profile.local_path.as_deref() == Some(path.as_str()))
-                        {
-                            self.toast("此本地 GGUF 已登记");
-                            return Task::none();
-                        }
-                        let display = std::path::Path::new(&path)
-                            .file_stem()
-                            .and_then(|name| name.to_str())
-                            .unwrap_or("imported-gguf")
-                            .to_owned();
-                        let id = self.profiles.iter().map(|p| p.id).max().unwrap_or(0) + 1;
-                        let mut profile = service::blank_profile(id);
-                        profile.name = display.clone();
-                        profile.model = display;
-                        profile.local_path = Some(path.clone());
-                        profile.missing = !std::path::Path::new(&path).is_file();
-                        self.profiles.push(profile);
-                        self.selected = self.profiles.len() - 1;
-                        self.state_dirty = true;
-                        self.persist();
-                        self.toast("已登记，尚未绑定运行配置");
-                    }
-                    Err(error) => {
-                        self.toast(error.clone());
-                        self.log(LogLevel::Warn, format!("gguf plan failed · {error}"));
-                    }
-                }
-                Task::none()
-            }
-
             Message::PickPath(target) => {
-                if matches!(target, PathTarget::ImportGguf | PathTarget::RelocateModel) {
-                    Task::perform(platform::pick_gguf(self.import_path.clone()), move |path| {
+                if matches!(target, PathTarget::RelocateModel) {
+                    Task::perform(platform::pick_gguf(String::new()), move |path| {
                         Message::PathPicked(target, path)
                     })
                 } else {
@@ -1615,9 +2258,7 @@ impl App {
                     }
                     PathTarget::SetupModel => self.setup.model_dir = path,
                     PathTarget::SetupEngine => self.setup.engine_dir = path,
-                    PathTarget::ImportGguf => self.import_path = path,
                     PathTarget::RelocateModel => {
-                        self.import_path = path.clone();
                         let unbound = {
                             let profile = self.selected_profile_mut();
                             if profile.source_config.is_none() {
@@ -1660,8 +2301,12 @@ impl App {
             }
             Message::CheckSpace => {
                 let mut errors = Vec::new();
-                for dir in [&self.settings.model_dir, &self.settings.engine_dir] {
-                    if let Err(error) = platform::check_writable(dir) {
+                let components = self.settings.components_dir();
+                for dir in [
+                    self.settings.model_dir.clone(),
+                    components.to_string_lossy().to_string(),
+                ] {
+                    if let Err(error) = platform::check_writable(&dir) {
                         errors.push(error);
                     }
                 }
@@ -1678,7 +2323,7 @@ impl App {
                 self.engine_busy = true;
                 self.log(
                     LogLevel::Info,
-                    "refreshing CLI, models, engines and runtime status",
+                    "refreshing runtime, models, engines and status",
                 );
                 let mut tasks = vec![self.load_remote()];
                 if self.phase == ServicePhase::External {
@@ -1706,7 +2351,7 @@ impl App {
             }
             Message::CheckUpdates => {
                 let Some(cli) = self.cli.clone() else {
-                    self.toast("未找到受信 CLI");
+                    self.toast("未找到 Strata 运行时");
                     return Task::none();
                 };
                 let options = self.long_options();
@@ -1734,15 +2379,29 @@ impl App {
                     return Task::none();
                 }
                 if self.phase.is_ready() {
-                    self.toast("请先暂停服务，再更新引擎与 CLI");
+                    self.toast("请先暂停服务，再更新引擎与运行时");
                     return Task::none();
                 }
                 let Some(cli) = self.cli.clone() else {
-                    self.toast("未找到受信 CLI");
+                    self.toast("未找到 Strata 运行时");
                     return Task::none();
                 };
                 let options = self.long_options();
+                // 更新/下载的 Strata 运行时统一装到程序目录下的 cli\components。
+                let target = self
+                    .settings
+                    .portable_root()
+                    .map(|root| root.join("components").to_string_lossy().to_string());
+                let mut options = options;
+                if let Some(dir) = target {
+                    options.components_dir = Some(dir.clone());
+                    self.pending_portable_engine = Some(dir);
+                }
                 self.engine_busy = true;
+                self.dialog = None;
+                let detail = self.engine_update.clone().unwrap_or_default();
+                let title = self.lang().task_download_runtime();
+                self.engine_task = Some(self.begin_task(title, detail));
                 self.log(LogLevel::Info, "update install requested");
                 Task::perform(
                     async move {
@@ -1750,12 +2409,17 @@ impl App {
                             .await
                             .map_err(|error| error.message)
                     },
-                    |result| Message::OperationDone("更新引擎与 CLI".to_owned(), result),
+                    |result| Message::OperationDone("更新引擎与运行时".to_owned(), result),
                 )
             }
             Message::UpdateChecked(result) => match result {
                 Ok(value) => {
-                    let (summary, update) = summarize_update(&value);
+                    self.apply_update_info(&value);
+                    let update = self.engine_update.is_some();
+                    let summary = self
+                        .engine_update
+                        .clone()
+                        .unwrap_or_else(|| "已是最新".to_owned());
                     self.last_update_check = Some(summary.clone());
                     self.log(LogLevel::Ok, format!("update check · {summary}"));
                     let auto = std::mem::take(&mut self.auto_check);
@@ -1791,7 +2455,7 @@ impl App {
             },
             Message::VerifyEngine(version) => {
                 let Some(cli) = self.cli.clone() else {
-                    self.toast("未找到受信 CLI");
+                    self.toast("未找到 Strata 运行时");
                     return Task::none();
                 };
                 let profile = self.selected_profile().cli_profile.clone();
@@ -1800,6 +2464,9 @@ impl App {
                     return Task::none();
                 }
                 let options = self.long_options();
+                self.engine_busy = true;
+                let title = self.lang().task_verify();
+                self.engine_task = Some(self.begin_task(title, version.clone()));
                 self.log(LogLevel::Info, format!("verify engine · {version}"));
                 Task::perform(
                     async move {
@@ -1813,32 +2480,55 @@ impl App {
             Message::OperationDone(label, result) => {
                 match result {
                     Ok(value) => {
+                        let id = self.engine_task.take();
+                        self.finish_task(id, true, label.clone());
                         self.log(
                             LogLevel::Ok,
                             format!("{label} · {}", summarize_json(&value)),
                         );
                         self.toast(format!("{label} 完成"));
+                        if label.contains("更新") {
+                            if let Some(dir) = self.pending_portable_engine.take() {
+                                self.settings.engine_dir = dir.clone();
+                                self.settings_dirty = true;
+                                self.log(
+                                    LogLevel::Info,
+                                    format!("runtime installed to portable dir · {dir}"),
+                                );
+                                self.toast("运行时已安装到程序目录；重启后生效");
+                            }
+                        }
                     }
                     Err(error) => {
+                        let id = self.engine_task.take();
+                        self.finish_task(id, false, error.clone());
+                        self.pending_portable_engine = None;
                         self.log(LogLevel::Warn, format!("{label} 失败 · {error}"));
                         self.toast(format!("{label} 失败：{error}"));
                     }
                 }
                 self.engine_busy = false;
+                if label.contains("更新") {
+                    self.last_update_info = None;
+                    self.engine_update = None;
+                }
                 if label.contains("引擎") {
                     return self.load_remote();
                 }
                 Task::none()
             }
             Message::UseEngine(engine, shared) => {
+                self.dialog = None;
                 let Some(cli) = self.cli.clone() else {
-                    self.toast("未找到受信 CLI");
+                    self.toast("未找到 Strata 运行时");
                     return Task::none();
                 };
                 let options = self.long_options();
                 self.engine_busy = true;
-                self.log(LogLevel::Info, format!("switch engine · {engine}"));
                 let label = engine.clone();
+                let title = self.lang().task_switch_engine();
+                self.engine_task = Some(self.begin_task(title, label.clone()));
+                self.log(LogLevel::Info, format!("switch engine · {engine}"));
                 Task::perform(
                     async move {
                         let _ = shared;
@@ -1850,14 +2540,17 @@ impl App {
                 )
             }
             Message::RollbackEngine(engine) => {
+                self.dialog = None;
                 let Some(cli) = self.cli.clone() else {
-                    self.toast("未找到受信 CLI");
+                    self.toast("未找到 Strata 运行时");
                     return Task::none();
                 };
                 let options = self.long_options();
                 self.engine_busy = true;
-                self.log(LogLevel::Info, format!("rollback engine · {engine}"));
                 let label = engine.clone();
+                let title = self.lang().task_rollback_engine();
+                self.engine_task = Some(self.begin_task(title, label.clone()));
+                self.log(LogLevel::Info, format!("rollback engine · {engine}"));
                 Task::perform(
                     async move {
                         cli.components_use(&engine, &options)
@@ -1869,14 +2562,16 @@ impl App {
             }
             Message::DeleteEngine(engine) => {
                 let Some(cli) = self.cli.clone() else {
-                    self.toast("未找到受信 CLI");
+                    self.toast("未找到 Strata 运行时");
                     return Task::none();
                 };
                 let options = self.long_options();
                 self.engine_busy = true;
+                let label = engine.clone();
+                let title = self.lang().task_delete_engine();
+                self.engine_task = Some(self.begin_task(title, label.clone()));
                 self.log(LogLevel::Info, format!("delete engine · {engine}"));
                 self.dialog = None;
-                let label = engine.clone();
                 Task::perform(
                     async move {
                         cli.components_remove(&engine, &options)
@@ -1900,6 +2595,11 @@ impl App {
 
             Message::Proxy(value) => {
                 self.settings.proxy = value;
+                self.settings_dirty = true;
+                Task::none()
+            }
+            Message::UpdateSource(value) => {
+                self.settings.update_source = value;
                 self.settings_dirty = true;
                 Task::none()
             }
@@ -2016,8 +2716,7 @@ impl App {
                 } else if channel.contains("update") {
                     self.update(Message::CheckUpdates)
                 } else if channel.contains("history") {
-                    platform::open_url(&self.settings.update_source);
-                    self.toast("已打开 Releases 页面");
+                    self.dialog = Some(Dialog::History);
                     Task::none()
                 } else {
                     Task::none()
@@ -2035,6 +2734,16 @@ impl App {
             }
             Message::SetupEngineDir(value) => {
                 self.setup.engine_dir = value;
+                Task::none()
+            }
+            Message::RestoreSetupModelDir => {
+                self.setup.model_dir = Settings::defaults().model_dir;
+                self.toast(self.lang().action_restore_default());
+                Task::none()
+            }
+            Message::RestoreSetupEngineDir => {
+                self.setup.engine_dir = Settings::defaults().engine_dir;
+                self.toast(self.lang().action_restore_default());
                 Task::none()
             }
             Message::SaveSetup => {
@@ -2056,7 +2765,16 @@ impl App {
                 }
             }
             Message::SkipSetup => {
+                self.settings.model_dir = self.setup.model_dir.clone();
+                self.settings.engine_dir = self.setup.engine_dir.clone();
+                self.settings.setup_done = true;
                 self.page = Page::Overview;
+                self.settings_dirty = true;
+                self.persist();
+                self.log(
+                    LogLevel::Info,
+                    "setup skipped · default directories registered",
+                );
                 Task::none()
             }
 
@@ -2177,8 +2895,24 @@ impl App {
         }
     }
 
+    fn reset_metrics(&mut self) {
+        self.metrics = Metrics::blank();
+        let local = hardware::sample();
+        self.metrics.ram_used = local.ram_used_gb;
+        self.metrics.ram_total = local.ram_total_gb;
+        self.metrics.vram_total = local.vram_total_gb;
+        self.metrics.gpu = local.gpu;
+    }
+
     fn on_tick(&mut self) -> Task<Message> {
         self.tick = self.tick.wrapping_add(1);
+        // 服务未运行时用本机快照填充内存卡片，避免整块显示“不可用”。
+        if !self.phase.is_ready()
+            && let Some((used, total)) = hardware::ram_usage()
+        {
+            self.metrics.ram_used = used;
+            self.metrics.ram_total = total;
+        }
         if self.phase.is_ready() {
             self.uptime_secs = self.uptime_secs.saturating_add(1);
             if !self.demo_mode() {
@@ -2193,6 +2927,14 @@ impl App {
         {
             self.toast = None;
         }
+        let now = self.tick;
+        // 完成/失败的任务卡片保留 8 秒后自动收起。
+        self.tasks.retain(|task| {
+            task.state == TaskState::Running
+                || task
+                    .ended
+                    .is_some_and(|ended| now.saturating_sub(ended) < 8)
+        });
         // 设置项只写一个小 JSON；配置草稿与凭据留到显式保存/退出时再写，避免输入时反复阻塞。
         if self.settings_dirty {
             storage::save_settings(&self.settings);
@@ -2200,6 +2942,17 @@ impl App {
         }
 
         let mut tasks = Vec::new();
+        // 有下载类任务时低频查询 Strata 的下载队列，拿到真实字节数、速度与剩余时间。
+        if self.tasks_active() && !self.downloads_in_flight && self.tick % 3 == 0 {
+            if let Some(cli) = self.cli.clone() {
+                self.downloads_in_flight = true;
+                let options = self.run_options();
+                tasks.push(Task::perform(
+                    async move { cli.downloads(&options).await.map_err(|error| error.message) },
+                    Message::DownloadsPolled,
+                ));
+            }
+        }
         if self.cli.is_some()
             && matches!(
                 self.phase,
@@ -2220,8 +2973,13 @@ impl App {
             }
         }
 
+        let status_period = if matches!(self.phase, ServicePhase::Starting) {
+            2
+        } else {
+            10
+        };
         if self.cli.is_some()
-            && self.tick % 10 == 0
+            && self.tick % status_period == 0
             && (self.phase.is_ready() || matches!(self.phase, ServicePhase::Starting))
         {
             if let Some(cli) = self.cli.clone() {
@@ -2292,6 +3050,7 @@ impl App {
         // 运行中需要秒级刷新；空闲时降低到 10 秒一次，避免无意义的整页重绘。
         let live = self.phase.is_ready()
             || self.toast.is_some()
+            || !self.tasks.is_empty()
             || matches!(self.phase, ServicePhase::Starting | ServicePhase::Stopping);
         let tick = if live {
             Duration::from_secs(1)
@@ -2299,13 +3058,18 @@ impl App {
             Duration::from_secs(10)
         };
 
-        iced::Subscription::batch([
+        let mut subs = vec![
             iced::time::every(tick).map(|_| Message::Tick),
             window::close_requests().map(Message::WindowClose),
             window::resize_events().map(|(_, size)| Message::WindowResized(size)),
             // 托盘事件由独立线程推送，只有真的点击菜单时才唤醒界面。
             tray::subscription().map(Message::TrayAction),
-        ])
+        ];
+        if self.tasks_active() {
+            subs.push(iced::time::every(Duration::from_millis(160)).map(|_| Message::TaskPulse));
+        }
+
+        iced::Subscription::batch(subs)
     }
 
     pub fn theme(&self) -> iced::Theme {
@@ -2322,6 +3086,75 @@ fn push_sample(queue: &mut std::collections::VecDeque<f32>, value: f32) {
         queue.pop_front();
     }
     queue.push_back(value);
+}
+
+fn format_bytes(bytes: u64) -> String {
+    let gb = bytes as f64 / 1024.0 / 1024.0 / 1024.0;
+    if gb >= 0.1 {
+        format!("{gb:.1} GB")
+    } else {
+        format!("{:.0} MB", bytes as f64 / 1024.0 / 1024.0)
+    }
+}
+
+/// 额外启动参数不能覆盖应用管理的运行字段、实例归属或生命周期参数。
+const RESERVED_EXTRA_FLAGS: &[&str] = &[
+    "--max-context",
+    "--max-ctx",
+    "--ctx",
+    "--context",
+    "--ctx-size",
+    "--ctx_size",
+    "--max_context",
+    "--max_ctx",
+    "--parallel",
+    "--alias",
+    "--aliases",
+    "--draft",
+    "--drafting",
+    "--host",
+    "--bind",
+    "--port",
+    "--api-key",
+    "--api-keys",
+    "--api_key",
+    "--api_keys",
+    "--profile",
+    "--die-with-pid",
+    "--owner-id",
+    "--if-owner-id",
+    "--instance-id",
+    "--if-instance-id",
+    "--owner_id",
+    "--instance_id",
+    "--model",
+    "--model-path",
+    "--backend",
+    "--quant",
+    "--quantization",
+    "--shutdown-timeout",
+    "--log",
+    "--ready-file",
+    "--pack",
+    "--native",
+    "--ple-gguf",
+    "--mmproj",
+    "--draft-model",
+    "--mtp",
+];
+
+fn valid_extra_flag(flag: &str) -> bool {
+    let Some(rest) = flag.strip_prefix("--") else {
+        return false;
+    };
+    let mut chars = rest.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphanumeric() {
+        return false;
+    }
+    chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
 }
 
 fn summarize_json(value: &serde_json::Value) -> String {
@@ -2407,7 +3240,7 @@ fn summarize_update(value: &serde_json::Value) -> (String, bool) {
             .unwrap_or("—");
         if installed != offered {
             update = true;
-            parts.push(format!("CLI {installed} → {offered}"));
+            parts.push(format!("Runtime {installed} → {offered}"));
         }
     }
 

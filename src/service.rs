@@ -6,8 +6,8 @@ use serde_json::{Map, Value};
 
 use crate::cli::{Cli, CliError, RunOptions};
 use crate::model::{
-    ArgPair, DiscoveredModel, Drafting, EngineFamily, EngineState, EngineVersion, Profile, Scope,
-    profile_id_for,
+    ArgPair, CatalogFamily, CatalogSize, DiscoveredModel, Drafting, EngineFamily, EngineState,
+    EngineVersion, Profile, Scope, profile_id_for,
 };
 use crate::storage;
 
@@ -39,6 +39,7 @@ const RESERVED_ARGS: &[&str] = &[
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeInfo {
     pub state: String,
+    pub phase: String,
     pub api_url: Option<String>,
     pub instance_id: String,
     pub owner_id: String,
@@ -87,6 +88,11 @@ pub fn parse_runtime(value: &Value) -> RuntimeInfo {
 
     RuntimeInfo {
         state,
+        phase: value
+            .get("phase")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
         api_url: value
             .get("api_url")
             .and_then(Value::as_str)
@@ -158,9 +164,139 @@ pub fn discovered_models(value: &Value) -> Vec<DiscoveredModel> {
             drafting: config_drafting(&config),
             model_id: config_string(&config, "model_name"),
             model_root: config_model_root(&config),
+            engine_component: config_engine_component(&config),
         });
     }
 
+    out
+}
+
+pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
+    let mut flash = CatalogFamily {
+        family: "qwen3.8".to_owned(),
+        title: "Qwen3.8-Flash-Next".to_owned(),
+        sizes: Vec::new(),
+    };
+    let mut qwen36 = CatalogFamily {
+        family: "qwen3.6".to_owned(),
+        title: "Qwen3.6-35B-A3B".to_owned(),
+        sizes: Vec::new(),
+    };
+    let mut others: Vec<CatalogFamily> = Vec::new();
+
+    let Some(families) = value.get("families").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+
+    for family in families {
+        let key = family
+            .get("family")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        let title = family
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or(&key)
+            .to_owned();
+        if title.trim().is_empty() {
+            continue;
+        }
+        let lower = format!("{key} {title}").to_ascii_lowercase();
+        let native = matches!(
+            key.as_str(),
+            "hy4-flash" | "inkling-2-mini" | "ling-3.2-air" | "qwen4-35b-a3b"
+        );
+        let ornith = key == "ornith" || lower.contains("ornith");
+        // 与 Strata 桌面端 `officialCatalogModels` 相同的展示分组：
+        // Qwen3.8 系列（qwen/swift/coder/unsloth/gyro/nvfp4）合成一个入口，
+        // Ornith 归入 Qwen3.6，Hy4/Inkling/Ling/Qwen4 各自独立。
+        let is36 = !native
+            && (lower.contains("qwen3.6")
+                || lower.contains("35b-a3b")
+                || lower.contains("35b_a3b")
+                || lower.contains("35b a3b"));
+        let is38 = !native
+            && (matches!(
+                key.as_str(),
+                "qwen" | "swift" | "coder" | "unsloth" | "gyro"
+            ) || lower.contains("qwen3.8")
+                || lower.contains("flash-next")
+                || lower.contains("flash next")
+                || lower.contains("flashnext"));
+        let edition = match key.as_str() {
+            "swift" => "Swift 1.5",
+            "coder" => "Coder",
+            "unsloth" => "Unsloth",
+            "gyro" => "Gyro",
+            "ornith" => "Ornith",
+            _ => "",
+        };
+
+        let mut sizes = Vec::new();
+        if let Some(items) = family.get("sizes").and_then(Value::as_array) {
+            for size in items {
+                let id = size
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let label = size
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&id)
+                    .to_owned();
+                if label.trim().is_empty() {
+                    continue;
+                }
+                let label = if edition.is_empty() || label.eq_ignore_ascii_case(edition) {
+                    label
+                } else {
+                    format!("{edition} · {label}")
+                };
+                sizes.push(CatalogSize {
+                    id,
+                    label,
+                    installed: size
+                        .get("installed")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                });
+            }
+        }
+        if sizes.is_empty() {
+            continue;
+        }
+
+        if ornith || is36 {
+            qwen36.sizes.extend(sizes);
+        } else if is38 {
+            flash.sizes.extend(sizes);
+        } else if let Some(group) = others.iter_mut().find(|group| group.family == key) {
+            group.sizes.extend(sizes);
+        } else {
+            others.push(CatalogFamily {
+                family: key,
+                title,
+                sizes,
+            });
+        }
+    }
+
+    // Qwen3.6：UD-Q4_K_XL 优先，Ornith 版本排在最后（与桌面端 orderQwen36Sizes 一致）。
+    qwen36.sizes.sort_by_key(|size| {
+        if size.label.contains("UD-Q4_K_XL") {
+            0
+        } else if size.label.starts_with("Ornith") {
+            2
+        } else {
+            1
+        }
+    });
+
+    let mut out = vec![flash, qwen36];
+    out.extend(others);
+    out.retain(|group| !group.sizes.is_empty());
     out
 }
 
@@ -183,8 +319,8 @@ pub fn profiles_from_models(models: &[DiscoveredModel]) -> Vec<Profile> {
             Profile {
                 id: index as u64 + 1,
                 name: model.id.clone(),
-                model: model.name.clone(),
-                quant: infer_quant(&model.name),
+                model: model_display_name(&model.name),
+                quant: quant_for_name(&model.name),
                 context,
                 parallel: "4".to_owned(),
                 aliases: model.aliases.clone(),
@@ -200,6 +336,7 @@ pub fn profiles_from_models(models: &[DiscoveredModel]) -> Vec<Profile> {
                 local_path: None,
                 cli_profile: profile_id_for(&model.id),
                 model_id,
+                engine_component: model.engine_component.clone(),
             }
         })
         .collect()
@@ -274,6 +411,7 @@ pub fn engine_families(value: &Value) -> Vec<EngineFamily> {
                     .get("running")
                     .and_then(Value::as_bool)
                     .unwrap_or(false)
+                    || active
                 {
                     "当前正在使用 · 签名与文件校验通过 · 正在使用的引擎不可删除".to_owned()
                 } else if !engine
@@ -281,11 +419,7 @@ pub fn engine_families(value: &Value) -> Vec<EngineFamily> {
                     .and_then(Value::as_bool)
                     .unwrap_or(true)
                 {
-                    engine
-                        .get("delete_blocked")
-                        .and_then(Value::as_str)
-                        .unwrap_or("当前不可删除")
-                        .to_owned()
+                    "当前不可删除；请先切换到其他版本".to_owned()
                 } else if engine
                     .get("can_use")
                     .and_then(Value::as_bool)
@@ -336,7 +470,10 @@ pub fn engine_families(value: &Value) -> Vec<EngineFamily> {
             component: if family_id == "qwen" {
                 "strata-engine".to_owned()
             } else {
-                format!("strata-{}", family_id.trim_start_matches("shape:"))
+                format!(
+                    "strata-{}",
+                    family_id.trim_start_matches("shape:").replace('_', "-")
+                )
             },
             description: family
                 .get("description")
@@ -551,6 +688,17 @@ fn config_model_root(config: &Value) -> Option<String> {
     None
 }
 
+fn config_engine_component(config: &Value) -> String {
+    config
+        .get("exe")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .strip_prefix("component:")
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
 fn config_context(path: &Path) -> Option<u32> {
     let config = read_config(path)?;
     let args = config.get("args")?.as_array()?;
@@ -588,27 +736,127 @@ fn remove_arg(args: &mut Vec<Value>, flag: &str) {
     }
 }
 
-pub fn quant_for_name(name: &str) -> String {
-    infer_quant(name)
+/// 比较两个运行配置路径是否指向同一文件（Windows 路径大小写与分隔符不敏感）。
+pub fn same_source(a: &str, b: &str) -> bool {
+    source_key(a) == source_key(b)
 }
 
-fn infer_quant(name: &str) -> String {
-    let lower = name.to_ascii_lowercase();
-    for token in lower.split(['-', '_', '.', ' ']) {
-        let token = token.trim();
-        if token.is_empty() || token.starts_with("qwen") {
-            continue;
-        }
-        let quant = token.starts_with("iq")
-            || (token.starts_with('q')
-                && token.chars().nth(1).is_some_and(|ch| ch.is_ascii_digit()))
-            || token == "f16"
-            || token.starts_with("bf16");
-        if quant && token.len() <= 12 {
-            return token.to_ascii_uppercase();
+/// 路径比较用的规范键：统一分隔符，Windows 下忽略大小写。
+pub fn source_key(path: &str) -> String {
+    let normalized = path.trim().replace('/', "\\");
+    if cfg!(windows) {
+        normalized.to_ascii_lowercase()
+    } else {
+        normalized
+    }
+}
+
+pub fn quant_for_name(name: &str) -> String {
+    let quant = split_model_name(name).1;
+    if quant.is_empty() {
+        "—".to_owned()
+    } else {
+        quant
+    }
+}
+
+/// 模型展示名（去掉量化后缀并做大小写规整）。
+/// `qwen3.8-flash-next-iq3_s` → `Qwen3.8-Flash-Next`
+pub fn model_display_name(name: &str) -> String {
+    split_model_name(name).0
+}
+
+/// `strata` 的 `model_name` 通常把量化写进名字里；这里拆成「模型名 + 量化标签」。
+/// `qwen3.8-flash-next-iq3_s` → (`Qwen3.8-Flash-Next`, `IQ3_S`)
+/// `qwen4-35b-a3b-ud-q4_k_xl` → (`Qwen4-35B-A3B`, `UD-Q4_K_XL`)
+pub fn split_model_name(name: &str) -> (String, String) {
+    if !name.is_ascii() {
+        return (name.to_owned(), String::new());
+    }
+    let tokens = name_tokens(name);
+    let mut quant_start = None;
+    for (index, (_, _, token)) in tokens.iter().enumerate() {
+        if is_quant_token(token) {
+            // Unsloth 的 UD 前缀属于量化标签，不能留在模型名里。
+            let start = if index > 0 && tokens[index - 1].2.eq_ignore_ascii_case("ud") {
+                index - 1
+            } else {
+                index
+            };
+            quant_start = Some(start);
+            break;
         }
     }
-    "—".to_owned()
+    let Some(start) = quant_start else {
+        return (humanize_model_name(name), String::new());
+    };
+
+    let display =
+        humanize_model_name(name[..tokens[start].0].trim_end_matches(['-', '_', '.', ' ']));
+    let parts: Vec<String> = tokens[start..]
+        .iter()
+        .map(|(_, _, token)| token.to_ascii_uppercase())
+        .collect();
+    let quant = if parts.first().is_some_and(|first| first == "UD") && parts.len() > 1 {
+        format!("{}-{}", parts[0], parts[1..].join("_"))
+    } else {
+        parts.join("_")
+    };
+    (display, quant)
+}
+
+fn name_tokens(name: &str) -> Vec<(usize, usize, &str)> {
+    let mut tokens = Vec::new();
+    let bytes = name.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        while index < bytes.len() && matches!(bytes[index], b'-' | b'_' | b' ' | b'.') {
+            index += 1;
+        }
+        let start = index;
+        while index < bytes.len() && !matches!(bytes[index], b'-' | b'_' | b' ' | b'.') {
+            index += 1;
+        }
+        if start < index {
+            tokens.push((start, index, &name[start..index]));
+        }
+    }
+    tokens
+}
+
+fn is_quant_token(token: &str) -> bool {
+    let lower = token.to_ascii_lowercase();
+    if lower.is_empty() || lower.starts_with("qwen") {
+        return false;
+    }
+    lower.starts_with("iq")
+        || (lower.starts_with('q') && lower.chars().nth(1).is_some_and(|ch| ch.is_ascii_digit()))
+        || lower == "f16"
+        || lower.starts_with("bf16")
+}
+
+fn humanize_model_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut capitalize = true;
+    for ch in raw.chars() {
+        if ch == '-' || ch == '_' || ch == ' ' {
+            if !out.ends_with('-') {
+                out.push('-');
+            }
+            capitalize = true;
+        } else if ch == '.' {
+            out.push('.');
+            capitalize = false;
+        } else {
+            if capitalize && ch.is_ascii_alphabetic() {
+                out.push(ch.to_ascii_uppercase());
+            } else {
+                out.push(ch);
+            }
+            capitalize = ch.is_ascii_digit();
+        }
+    }
+    out
 }
 
 fn format_gb(bytes: f64) -> String {
@@ -728,6 +976,7 @@ pub fn blank_profile(index: u64) -> Profile {
         local_path: None,
         cli_profile: String::new(),
         model_id: String::new(),
+        engine_component: String::new(),
     }
 }
 
@@ -743,6 +992,77 @@ pub fn args_from_pairs(pairs: &[ArgPair]) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_runtime_phase() {
+        let value = serde_json::json!({
+            "ok": true,
+            "state": "starting",
+            "phase": "loading"
+        });
+        let info = parse_runtime(&value);
+        assert_eq!(info.state, "starting");
+        assert_eq!(info.phase, "loading");
+    }
+
+    #[test]
+    fn catalog_groups_variants_like_strata() {
+        let value = serde_json::json!({
+            "families": [
+                {"family": "qwen", "title": "Qwen3.8-Flash-Next", "sizes": [
+                    {"id": "iq3_s", "model": "IQ3_S", "installed": true}
+                ]},
+                {"family": "swift", "title": "Swift 1.5", "sizes": [
+                    {"id": "swift-iq3_s", "model": "IQ3_S", "installed": false}
+                ]},
+                {"family": "ornith", "title": "Ornith-1.5-35B-A3B", "sizes": [
+                    {"id": "ornith-1.5-35b-a3b-q4_k_m", "model": "Q4_K_M", "installed": false}
+                ]},
+                {"family": "qwen36", "title": "Qwen3.6-35B-A3B", "sizes": [
+                    {"id": "qwen36-q8_0", "model": "Q8_0", "installed": false},
+                    {"id": "qwen36-ud-q4_k_xl", "model": "UD-Q4_K_XL", "installed": false}
+                ]},
+                {"family": "hy4-flash", "title": "Tencent Hy4-Flash", "sizes": [
+                    {"id": "hy4-flash-sq-64", "model": "SQ-64", "installed": false}
+                ]},
+                {"family": "qwen4-35b-a3b", "title": "Qwen Qwen4-35B-A3B", "sizes": [
+                    {"id": "qwen4-35b-a3b-ud-q4_k_xl", "model": "UD-Q4_K_XL", "installed": true}
+                ]}
+            ]
+        });
+        let families = catalog_families(&value);
+        assert_eq!(families.len(), 4);
+        assert_eq!(families[0].title, "Qwen3.8-Flash-Next");
+        assert_eq!(families[0].sizes.len(), 2);
+        assert_eq!(families[0].sizes[1].label, "Swift 1.5 · IQ3_S");
+        assert_eq!(families[1].title, "Qwen3.6-35B-A3B");
+        assert_eq!(families[1].sizes.len(), 3);
+        assert_eq!(families[1].sizes[0].label, "UD-Q4_K_XL");
+        assert_eq!(families[1].sizes[2].label, "Ornith · Q4_K_M");
+        assert_eq!(families[2].title, "Tencent Hy4-Flash");
+        assert_eq!(families[3].title, "Qwen Qwen4-35B-A3B");
+    }
+
+    #[test]
+    fn split_model_name_separates_quant() {
+        assert_eq!(
+            split_model_name("qwen3.8-flash-next-iq3_s"),
+            ("Qwen3.8-Flash-Next".to_owned(), "IQ3_S".to_owned())
+        );
+        assert_eq!(
+            split_model_name("qwen4-35b-a3b-ud-q4_k_xl"),
+            ("Qwen4-35B-A3B".to_owned(), "UD-Q4_K_XL".to_owned())
+        );
+        assert_eq!(
+            split_model_name("qwen3-8b-q4_k_m"),
+            ("Qwen3-8B".to_owned(), "Q4_K_M".to_owned())
+        );
+        assert_eq!(
+            split_model_name("qwen3-8b"),
+            ("Qwen3-8B".to_owned(), String::new())
+        );
+        assert_eq!(quant_for_name("qwen3-8b"), "—");
+    }
 
     #[test]
     fn run_config_strips_key_and_applies_form_fields() {

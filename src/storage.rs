@@ -5,11 +5,23 @@ use std::path::{Path, PathBuf};
 use crate::model::{Profile, Settings};
 
 pub fn app_dir() -> PathBuf {
+    match crate::model::default_portable_root() {
+        Some(root) => root.join("manager"),
+        None => legacy_app_dir(),
+    }
+}
+
+fn legacy_app_dir() -> PathBuf {
     let local = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| {
         let home = std::env::var("USERPROFILE").unwrap_or_else(|_| "C:\\Users".to_owned());
         format!("{home}\\AppData\\Local")
     });
     PathBuf::from(local).join("StrataBaseUI")
+}
+
+/// 固定使用程序目录下的 `cli` 作为配置/状态根目录。
+pub fn portable_root() -> Option<PathBuf> {
+    crate::model::default_portable_root()
 }
 
 pub fn ensure_dir() -> PathBuf {
@@ -76,12 +88,14 @@ pub fn save_profiles(profiles: &mut [Profile]) {
 
 pub fn remove_cli_profile(cli_profile: &str, profile_id: u64) {
     if !cli_profile.is_empty() {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            let path = std::path::PathBuf::from(appdata)
-                .join("Strata")
-                .join("profiles")
-                .join(format!("{cli_profile}.json"));
-            let _ = std::fs::remove_file(path);
+        let dir = match portable_root() {
+            Some(root) => root.join("profiles"),
+            None => std::env::var("APPDATA")
+                .map(|appdata| PathBuf::from(appdata).join("Strata").join("profiles"))
+                .unwrap_or_default(),
+        };
+        if !dir.as_os_str().is_empty() {
+            let _ = std::fs::remove_file(dir.join(format!("{cli_profile}.json")));
         }
     }
     let account = if cli_profile.trim().is_empty() {

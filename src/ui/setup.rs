@@ -55,6 +55,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .width(Length::Fill),
         Message::PickPath(PathTarget::SetupModel),
         lang.action_choose_dir(),
+        lang.action_restore_default(),
+        Message::RestoreSetupModelDir,
     );
 
     let step2 = step(
@@ -71,6 +73,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
             .width(Length::Fill),
         Message::PickPath(PathTarget::SetupEngine),
         lang.action_choose_dir(),
+        lang.action_restore_default(),
+        Message::RestoreSetupEngineDir,
     );
 
     let foot = row![
@@ -100,6 +104,8 @@ fn step<'a>(
     input: impl Into<Element<'a, Message>>,
     choose_message: Message,
     choose_label: &'a str,
+    restore_label: &'a str,
+    restore_message: Message,
 ) -> Element<'a, Message> {
     let number = container(
         text(number.to_owned())
@@ -136,9 +142,13 @@ fn step<'a>(
             .spacing(8)
             .align_y(Alignment::Center),
             text(hint).size(11.5).color(theme::MUTED),
-            row![input.into(), small(choose_label, choose_message),]
-                .spacing(7)
-                .align_y(Alignment::Center),
+            row![
+                input.into(),
+                small(choose_label, choose_message),
+                small(restore_label, restore_message),
+            ]
+            .spacing(7)
+            .align_y(Alignment::Center),
         ]
         .spacing(5)
         .width(Length::Fill),
