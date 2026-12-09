@@ -1645,11 +1645,6 @@ impl App {
     fn begin_start(&mut self, index: usize) -> Task<Message> {
         let profile = self.profiles.get(index);
         let scope = profile.map(|p| p.scope).unwrap_or(Scope::Local);
-        let token_missing = profile.map(|p| p.api_key.trim().is_empty()).unwrap_or(true);
-        if scope == Scope::Lan && token_missing {
-            self.toast("局域网访问需要配置 API Token");
-            return Task::none();
-        }
         if scope == Scope::Lan {
             self.dialog = Some(Dialog::ConfirmLan { profile: index });
             return Task::none();
@@ -1677,10 +1672,6 @@ impl App {
         if profile.dirty {
             self.toast("请先保存配置，再启动服务");
             self.log(LogLevel::Warn, "start blocked · unsaved profile edits");
-            return Task::none();
-        }
-        if profile.scope == Scope::Lan && profile.api_key.trim().is_empty() {
-            self.toast("局域网访问需要配置 API Token");
             return Task::none();
         }
         if profile.source_config.is_none() || profile.cli_profile.trim().is_empty() {
@@ -3448,7 +3439,7 @@ impl App {
                     None => Task::none(),
                 },
                 tray::Action::ToggleService => {
-                    // 局域网启动会要求确认 Token；窗口隐藏时先把界面带回前台。
+                    // 局域网启动要确认暴露范围；窗口隐藏时先把界面带回前台。
                     let show =
                         if self.selected_profile().scope == Scope::Lan && !self.phase.is_ready() {
                             self.update(Message::TrayAction(tray::Action::Show))

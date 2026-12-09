@@ -557,9 +557,9 @@ fn confirm_lan_dialog(app: &App, profile: usize) -> Element<'_, Message> {
             text(lang.lan_scope()).size(12.0).color(theme::SOFT),
             components::badge(
                 if has_token {
-                    "0.0.0.0 · Token ✓"
+                    lang.lan_token_ok()
                 } else {
-                    "0.0.0.0 · Token 缺失"
+                    lang.lan_token_none()
                 },
                 if has_token {
                     Tone::Success
