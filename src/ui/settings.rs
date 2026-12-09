@@ -253,6 +253,32 @@ fn advanced(app: &App) -> Element<'_, Message> {
             .style(theme::input),
     );
 
+    let download_source = column![
+        text(lang.download_source())
+            .size(12.5)
+            .font(crate::fonts::semibold())
+            .color(theme::TEXT),
+        row![
+            choice(
+                lang.source_auto(),
+                app.settings.download_source_choice() == "auto",
+                Message::SetDownloadSource("auto".into()),
+            ),
+            choice(
+                lang.source_huggingface(),
+                app.settings.download_source_choice() == "huggingface",
+                Message::SetDownloadSource("huggingface".into()),
+            ),
+            choice(
+                lang.source_modelscope(),
+                app.settings.download_source_choice() == "modelscope",
+                Message::SetDownloadSource("modelscope".into()),
+            ),
+        ]
+        .spacing(7),
+    ]
+    .spacing(6);
+
     container(
         column![
             panel_head(lang.advanced_title()),
@@ -261,6 +287,12 @@ fn advanced(app: &App) -> Element<'_, Message> {
             text(lang.update_source_hint())
                 .size(11.0)
                 .color(theme::SOFT),
+            divider(),
+            download_source,
+            text(lang.download_source_hint())
+                .size(11.0)
+                .color(theme::SOFT),
+            divider(),
             proxy,
             row![
                 Space::new().width(Length::Fill),

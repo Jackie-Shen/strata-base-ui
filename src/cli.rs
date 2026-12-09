@@ -30,6 +30,8 @@ pub struct RunOptions {
     pub install_dir: Option<String>,
     pub proxy: Option<String>,
     pub api_key: Option<String>,
+    /// 模型文件下载源（auto / huggingface / modelscope）；None 表示沿用 CLI 保存的设置。
+    pub download_source: Option<String>,
 }
 
 impl Default for RunOptions {
@@ -42,6 +44,7 @@ impl Default for RunOptions {
             install_dir: None,
             proxy: None,
             api_key: None,
+            download_source: None,
         }
     }
 }
@@ -236,6 +239,12 @@ impl Cli {
                 command.env("HTTPS_PROXY", proxy);
                 command.env("http_proxy", proxy);
                 command.env("https_proxy", proxy);
+            }
+        }
+        if let Some(source) = &options.download_source {
+            let choice = source.trim();
+            if matches!(choice, "auto" | "huggingface" | "modelscope") {
+                command.env("STRATA_SOURCE", choice);
             }
         }
         #[cfg(windows)]
@@ -643,6 +652,72 @@ impl Cli {
             args.extend(["--components-dir".to_owned(), dir.clone()]);
         }
         self.json(&args, options).await
+    }
+
+    /// 显式安装器的下载命令：模型文件与 MTP 预测草稿，`--output jsonl` 逐行回报进度。
+    ///
+    /// 有 `setup.py` 时直接运行它（`strata install` 只是转发）：这样运行配置仍写入
+    /// `STRATA_INSTALL_DIR`，同时不受部分打包布局里 `install` 目录没有安装器的影响。
+    pub fn install(&self, family: &str, model: &str, options: &RunOptions) -> Command {
+        let setup = self.root.join("setup.py");
+        let mut command = if self.script.is_some() && setup.is_file() {
+            let mut command = self.interpreter_command(options);
+            // Control 模式把运行配置写到 STRATA_INSTALL_DIR；安装器在桌面端不会拉取引擎，
+            // 缺引擎时也应继续下载模型与预测草稿（引擎由运行时/更新流程单独安装）。
+            command.env("STRATA_CONTROL_INSTALL", "1");
+            command.env("STRATA_ALLOW_NO_ENGINE", "1");
+            command.env_remove("STRATA_NEED_ENGINE");
+            command.env("PYTHONPATH", &self.root);
+            command.arg(setup);
+            command.arg("--setup");
+            command
+        } else {
+            let mut command = self.command(options);
+            command.arg("install");
+            command
+        };
+        command.args([
+            "--family",
+            family,
+            "--model",
+            model,
+            "--no-start",
+            "--yes",
+            "--output",
+            "jsonl",
+        ]);
+        // setup.py 不读 STRATA_MODELS_DIR，只认 --models-dir；对齐 App 里配置的模型目录。
+        if let Some(dir) = &options.models_dir {
+            if !dir.trim().is_empty() {
+                command.args(["--models-dir", dir.trim()]);
+            }
+        }
+        command
+    }
+
+    /// DFlash2 预测草稿的下载命令；`--if-needed` 只在当前选择确实需要且文件缺失时下载。
+    pub fn drafting_fetch(
+        &self,
+        family: &str,
+        model: &str,
+        mode: &str,
+        options: &RunOptions,
+    ) -> Command {
+        let mut command = self.command(options);
+        command.args([
+            "drafting",
+            "fetch",
+            "--family",
+            family,
+            "--model",
+            model,
+            "--mode",
+            mode,
+            "--if-needed",
+            "--output",
+            "jsonl",
+        ]);
+        command
     }
 
     pub async fn downloads(&self, options: &RunOptions) -> Result<Value, CliError> {

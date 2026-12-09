@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-Strata Base UI 是一个使用 Rust 和 iced 编写的 Windows 桌面管理器，为 [Strata](https://github.com/Niko1221/Strata) 提供本地推理界面。它支持模型配置、服务启停、实时指标、引擎维护和系统托盘。CLI、推理引擎和模型由上游提供，源码包不附带这些文件。
+Strata Base UI 是一个使用 Rust 和 iced 编写的 Windows 桌面管理器，为 [Strata](https://github.com/Niko1221/Strata) 提供本地推理界面。它支持模型配置、服务启停、实时指标、引擎维护和系统托盘。CLI、推理引擎和模型由上游提供；源码仓库不提交运行时文件，官方绿色版会内置当前最新的 Strata Control 运行时，之后可在应用内更新。
 
 ## 构建与运行
 
@@ -16,9 +16,21 @@ cargo build --release --locked
 
 ### 配置 Strata 运行时
 
-首次启动前，从 [Strata 官方发布](https://github.com/Niko1221/Strata/releases) 获取或安装 Windows 版 CLI。可任选一种方式接入：
+从 [Strata 官方发布](https://github.com/Niko1221/Strata/releases) 获取 Windows 版 CLI。开发时可让脚本自动把最新的 Control 包放进 `cli\components\control\`：
 
-- **使用包内运行时。** 将独立 `strata.exe` 放到 `cli\strata.exe`；如果使用带嵌入式 Python 的 Control 包，则将完整版本目录放到 `cli\components\control\<版本>\`，保留其中的 `strata.py`、`python\python.exe` 和配套文件。
+```powershell
+.\scripts\fetch-runtime.ps1
+```
+
+也可以复用本机已安装的运行时，跳过下载：
+
+```powershell
+.\scripts\fetch-runtime.ps1 -Source 'D:\path\to\cli\components\control'
+```
+
+运行时接入方式仍有两种：
+
+- **使用包内运行时。** 将独立 `strata.exe` 放到 `cli\strata.exe`；如果使用带嵌入式 Python 的 Control 包，则将完整版本目录放到 `cli\components\control\<版本>\`，保留其中的 `strata.py`、`python\python.exe` 和配套文件。`fetch-runtime.ps1` 会自动完成这一步并写入 `active.json`。
 - **显式指定已安装的 CLI。** 在启动 UI 的同一个 PowerShell 窗口把 `STRATA_CLI` 设为可信 `strata.exe` 或 Control 包内 `bin\strata.cmd` 的绝对路径。`.cmd` 入口需要同一 Control 包中的 Python 和 `strata.py`。例如：
 
   ```powershell
@@ -27,6 +39,20 @@ cargo build --release --locked
   ```
 
 应用默认只在包内寻找运行时。要切回包内运行时，清除 `STRATA_CLI` 后重启。模型运行配置（`strata-*.json`）从 `cli\install` 发现；已有配置可复制到这里，配置引用的模型文件需保持可访问。
+
+### 打包绿色版
+
+`package-release.ps1` 会先确认 `cli\components\control` 中有可用的运行时（没有就下载最新版），构建 release，再把可执行文件、许可证、`START-HERE.txt`、`Prepare-Model.cmd` 和当前 Control 运行时打进 `release\`：
+
+```powershell
+.\scripts\package-release.ps1
+# 只重新打包，不重新构建：
+.\scripts\package-release.ps1 -SkipBuild
+# 使用指定的本地运行时：
+.\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\cli\components\control'
+```
+
+打包只复制 Control 运行时本身，不会带上 `cli\manager`、`cli\install`、`cli\models`、`cli\profiles`、日志或凭据。运行时之后仍可通过应用内的更新功能升级。
 
 ## 数据和配置
 
@@ -44,7 +70,7 @@ cargo build --release --locked
 
 模型和引擎可在界面中显式指定其他目录，切换目录不会移动已有文件。API Key 由应用保存在 Windows 凭据管理器中。可识别的外部 Strata 实例仅供查看。
 
-`cli\` 可能包含凭据、代理配置、模型路径和本地日志。公开发布时只包含源码和文档，不提交或打包已使用的 `cli\`。
+`cli\` 可能包含凭据、代理配置、模型路径和本地日志。发布时不要把使用过的 `cli\` 整体打包或提交；`scripts\package-release.ps1` 只复制干净的 Control 运行时代码，并排除已在源码仓库忽略的配置和模型数据。
 
 ## 设计和许可证
 

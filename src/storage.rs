@@ -49,6 +49,44 @@ pub fn load_settings() -> Option<Settings> {
     serde_json::from_slice(&bytes).ok()
 }
 
+/// 把下载来源写到 CLI 设置的同一目录，供应用外运行的安装器沿用。
+pub fn save_download_source(value: &str) {
+    let path = app_dir().join("download-source.json");
+    let _ = std::fs::create_dir_all(app_dir());
+    let value = serde_json::json!({ "download_source": value });
+    let _ = write_json_atomic(&path, &value);
+}
+
+/// CLI 自己保存的下载来源（download-source.json）；用于首次显示与沿用既有选择。
+pub fn load_download_source() -> Option<String> {
+    let root = crate::model::default_portable_root();
+    let candidates = [
+        app_dir().join("download-source.json"),
+        root.join("state")
+            .join("Strata")
+            .join("download-source.json"),
+        root.join("roaming")
+            .join("Strata")
+            .join("download-source.json"),
+    ];
+    for path in candidates {
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            continue;
+        };
+        let Some(choice) = value.get("download_source").and_then(|item| item.as_str()) else {
+            continue;
+        };
+        let choice = choice.trim().to_ascii_lowercase();
+        if matches!(choice.as_str(), "auto" | "huggingface" | "modelscope") {
+            return Some(choice);
+        }
+    }
+    None
+}
+
 pub fn save_settings(settings: &Settings) {
     if let Ok(bytes) = serde_json::to_vec_pretty(settings) {
         let _ = write_atomic(&settings_path(), &bytes);
@@ -84,14 +122,68 @@ pub fn prepare_cli_asset_paths(root: &Path, settings: &mut Settings) -> std::io:
         .and_then(Value::as_str)
         .filter(|dir| !dir.trim().is_empty());
     let mut migrated = settings.clone();
+    // 旧 CLI（应用模式之前）可能把 data_dir 指到外部模型目录。应用设置里的模型目录
+    // 为空时沿用它，避免用户已有的模型被重新下载到 cli\models。
+    let mut external_stores: Vec<PathBuf> = Vec::new();
     if let Some(old) = old_data_dir {
-        let old_models = Path::new(old).join("models");
+        external_stores.push(PathBuf::from(old));
+    }
+    for path in [
+        root.join("settings.json"),
+        root.join("roaming").join("Strata").join("settings.json"),
+    ] {
+        if let Ok(Some(value)) = read_object(&path) {
+            if let Some(dir) = value
+                .get("data_dir")
+                .and_then(Value::as_str)
+                .filter(|dir| !dir.trim().is_empty())
+            {
+                external_stores.push(PathBuf::from(dir));
+            }
+        }
+    }
+    if migrated.model_dir.is_empty() {
+        for store in &external_stores {
+            if !store.is_absolute() {
+                continue;
+            }
+            let models = store.join("models");
+            let is_package = store
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("cli"))
+                || store.join("components").is_dir();
+            if is_package
+                || !models.is_dir()
+                || crate::service::same_source(
+                    &models.to_string_lossy(),
+                    &root.join("models").to_string_lossy(),
+                )
+            {
+                continue;
+            }
+            migrated.model_dir = models.to_string_lossy().into_owned();
+            break;
+        }
+    }
+    if let Some(old) = old_data_dir {
+        let old_path = Path::new(old);
+        let old_models = old_path.join("models");
+        let old_is_current = crate::service::same_source(old, &root.to_string_lossy());
+        let old_is_package = !old_is_current
+            && (old_path
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case("cli"))
+                || old_path.join("components").is_dir());
         if crate::service::same_source(&settings.model_dir, &old_models.to_string_lossy())
             || (migrating_legacy && crate::service::same_source(&settings.model_dir, old))
         {
-            migrated.model_dir.clear();
+            // 只有旧目录确实是便携包自己的 cli，或还在迁移旧设置时才清空；
+            // 用户显式指定的外部模型目录必须保留。
+            if old_is_package || migrating_legacy {
+                migrated.model_dir.clear();
+            }
         }
-        let old_components = Path::new(old).join("components");
+        let old_components = old_path.join("components");
         if crate::service::same_source(&settings.engine_dir, &old_components.to_string_lossy()) {
             migrated.engine_dir.clear();
         }
@@ -259,6 +351,42 @@ mod tests {
             std::fs::remove_dir(root.join(dir)).unwrap();
         }
         std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn external_cli_models_dir_is_adopted_when_unset() {
+        let base = std::env::temp_dir().join(format!(
+            "strata-adopt-external-models-{}",
+            std::process::id()
+        ));
+        let root = base.join("package").join("cli");
+        let external = base.join("Models");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(external.join("models")).unwrap();
+        std::fs::write(
+            root.join("settings.json"),
+            format!(
+                r#"{{"data_dir":{}}}"#,
+                serde_json::json!(external.to_string_lossy())
+            ),
+        )
+        .unwrap();
+
+        let mut settings = super::Settings::defaults();
+        super::prepare_cli_asset_paths(&root, &mut settings).unwrap();
+        assert_eq!(
+            std::path::Path::new(&settings.model_dir),
+            external.join("models")
+        );
+
+        // 应用设置已保存这个目录后，再次启动不能被迁移逻辑清空。
+        super::prepare_cli_asset_paths(&root, &mut settings).unwrap();
+        assert_eq!(
+            std::path::Path::new(&settings.model_dir),
+            external.join("models")
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

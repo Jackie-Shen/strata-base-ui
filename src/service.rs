@@ -241,18 +241,18 @@ pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
                     .and_then(Value::as_str)
                     .unwrap_or_default()
                     .to_owned();
-                let label = size
+                let model = size
                     .get("model")
                     .and_then(Value::as_str)
                     .unwrap_or(&id)
                     .to_owned();
-                if label.trim().is_empty() {
+                if model.trim().is_empty() {
                     continue;
                 }
-                let label = if edition.is_empty() || label.eq_ignore_ascii_case(edition) {
-                    label
+                let label = if edition.is_empty() || model.eq_ignore_ascii_case(edition) {
+                    model.clone()
                 } else {
-                    format!("{edition} · {label}")
+                    format!("{edition} · {model}")
                 };
                 sizes.push(CatalogSize {
                     id,
@@ -261,6 +261,8 @@ pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
                         .get("installed")
                         .and_then(Value::as_bool)
                         .unwrap_or(false),
+                    family: key.clone(),
+                    model,
                 });
             }
         }

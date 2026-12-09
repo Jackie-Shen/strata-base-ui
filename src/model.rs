@@ -126,6 +126,18 @@ pub enum Drafting {
     Off,
 }
 
+impl Drafting {
+    /// `strata drafting fetch --mode` 的取值。
+    pub fn cli_mode(self) -> &'static str {
+        match self {
+            Drafting::Auto => "auto",
+            Drafting::Mtp => "mtp",
+            Drafting::DFlash => "dflash2",
+            Drafting::Off => "off",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Scope {
     Local,
@@ -414,6 +426,9 @@ pub struct Settings {
     pub engine_dir: String,
     pub proxy: String,
     pub update_source: String,
+    /// 模型文件下载来源：auto / huggingface / modelscope。空或 None 表示沿用 CLI 自己的设置。
+    #[serde(default)]
+    pub download_source: Option<String>,
     pub tray: bool,
     pub autostart: bool,
     pub close_to_tray: bool,
@@ -438,6 +453,7 @@ impl Settings {
             engine_dir: String::new(),
             proxy: String::new(),
             update_source: "https://github.com/Niko1221/Strata/releases".to_owned(),
+            download_source: None,
             tray: true,
             autostart: false,
             close_to_tray: true,
@@ -449,6 +465,15 @@ impl Settings {
 
     pub fn models_dir(&self) -> PathBuf {
         asset_dir(&self.model_dir, "models")
+    }
+
+    /// 下载来源；未设置时交给 CLI 的 download-source.json 决定。
+    pub fn download_source_choice(&self) -> &str {
+        match self.download_source.as_deref() {
+            Some("huggingface") => "huggingface",
+            Some("modelscope") => "modelscope",
+            _ => "auto",
+        }
     }
 
     pub fn components_dir(&self) -> PathBuf {
@@ -707,6 +732,10 @@ pub struct CatalogSize {
     pub id: String,
     pub label: String,
     pub installed: bool,
+    /// 上游 `setup.py --family` 的家族键；分组展示后仍保留原始键。
+    pub family: String,
+    /// 上游 `setup.py --model` 的原始量化/构建名（不含展示用的版本前缀）。
+    pub model: String,
 }
 
 /// 模型下拉项：`id` 用于回查清单，`label` 是去掉量化后缀的展示名。

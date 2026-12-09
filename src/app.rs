@@ -24,6 +24,7 @@ pub enum Dialog {
     RemoveEngine { engine: String },
     History,
     UpdatePlan,
+    Download,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +109,8 @@ pub enum Message {
     RestoreEngineDir,
     CheckSpace,
     RefreshEngines,
+    BeginDownload,
+    DownloadProgress(DownloadEvent),
     CheckUpdates,
     InstallUpdate,
     UpdateChecked(Result<serde_json::Value, String>),
@@ -121,6 +124,7 @@ pub enum Message {
 
     Proxy(String),
     UpdateSource(String),
+    SetDownloadSource(String),
     ToggleTray(bool),
     TrayStarted(bool),
     ToggleAutostart(bool),
@@ -174,6 +178,67 @@ pub struct TaskNotice {
     pub progress: Option<TaskProgress>,
 }
 
+/// 下载的目标：模型库中尚未安装的那个量化，以及上游安装器需要的家族/构建名。
+#[derive(Debug, Clone)]
+pub struct DownloadTarget {
+    pub family: String,
+    pub model: String,
+    pub title: String,
+    pub quant: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    Running,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadStep {
+    pub title: String,
+    pub state: StepState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadState {
+    Running,
+    Done,
+    Failed,
+}
+
+/// 下载弹窗的状态：模型 / 预测草稿 / 引擎的分步进度。
+#[derive(Debug, Clone)]
+pub struct DownloadJob {
+    /// 发起下载时选中的配置 id（稳定，不随删除/重排变化）。
+    pub profile_id: u64,
+    pub title: String,
+    pub target: DownloadTarget,
+    pub steps: Vec<DownloadStep>,
+    pub current: String,
+    pub progress: Option<TaskProgress>,
+    pub detail: String,
+    pub state: DownloadState,
+    /// 弹窗打开时间，用于无字节进度（例如引擎组件准备）时显示不定进度条。
+    pub started: Instant,
+}
+
+/// 后台安装器（`strata install --output jsonl` 与 `strata drafting fetch`）回报的事件。
+#[derive(Debug, Clone)]
+pub enum DownloadEvent {
+    Step(String),
+    Progress {
+        label: String,
+        done: u64,
+        total: u64,
+    },
+    Detail(String),
+    Finished {
+        ok: bool,
+        message: String,
+    },
+}
+
 pub struct App {
     pub page: Page,
     pub locale: Locale,
@@ -192,6 +257,7 @@ pub struct App {
     pub settings: Settings,
     pub logs: Vec<LogLine>,
     pub dialog: Option<Dialog>,
+    pub download: Option<DownloadJob>,
     pub toast: Option<(String, Instant)>,
     demo_tick: u64,
     pub pending_start: Option<usize>,
@@ -244,12 +310,38 @@ pub struct App {
     downloads_in_flight: bool,
 }
 
+/// 把一个已安装模型的元数据写入配置（不处理 CLI profile 名的唯一性）。
+fn apply_discovered(profile: &mut Profile, model: &DiscoveredModel) {
+    profile.model = service::model_display_name(&model.name);
+    profile.model_id = if model.model_id.is_empty() {
+        model.id.clone()
+    } else {
+        model.model_id.clone()
+    };
+    profile.source_config = Some(model.source_config.clone());
+    profile.local_path = None;
+    profile.quant = service::quant_for_name(&model.name);
+    if let Some(tokens) = model.context_tokens {
+        profile.context = (tokens / 1024).max(1);
+    }
+    profile.aliases = model.aliases.clone();
+    profile.api_key = model.api_key.clone();
+    profile.key_dirty = true;
+    profile.drafting = model.drafting;
+    profile.missing = false;
+    profile.engine_component = model.engine_component.clone();
+}
+
 impl App {
     pub fn new() -> (Self, Task<Message>) {
         let mut settings = storage::load_settings().unwrap_or_default();
         settings.autostart = platform::autostart_enabled();
         let probe_root = crate::model::default_portable_root();
         let storage_error = storage::prepare_cli_asset_paths(&probe_root, &mut settings).err();
+        let saved_download_source = settings.download_source.clone();
+        if settings.download_source.is_none() {
+            settings.download_source = storage::load_download_source();
+        }
         let mut profiles = storage::load_profiles().unwrap_or_else(|| {
             if dev_env("STRATA_PAGE").is_some() {
                 default_profiles()
@@ -270,7 +362,8 @@ impl App {
                 .iter()
                 .any(|profile| profile.id == *id && !profile.cli_profile.is_empty())
         });
-        let settings_dirty = settings.default_profile_id != saved_default;
+        let settings_dirty = settings.default_profile_id != saved_default
+            || settings.download_source != saved_download_source;
 
         let page = match dev_env("STRATA_PAGE").as_deref() {
             Some("models") => Page::Models,
@@ -320,6 +413,7 @@ impl App {
             settings,
             logs: Vec::new(),
             dialog,
+            download: None,
             toast: None,
             demo_tick: 0,
             pending_start: None,
@@ -637,27 +731,232 @@ impl App {
             String::new()
         };
         let profile = self.selected_profile_mut();
-        profile.model = service::model_display_name(&model.name);
-        profile.model_id = if model.model_id.is_empty() {
-            model.id.clone()
-        } else {
-            model.model_id.clone()
-        };
-        profile.source_config = Some(model.source_config.clone());
-        profile.local_path = None;
-        profile.quant = service::quant_for_name(&model.name);
-        if let Some(tokens) = model.context_tokens {
-            profile.context = (tokens / 1024).max(1);
-        }
-        profile.aliases = model.aliases.clone();
-        profile.api_key = model.api_key.clone();
-        profile.key_dirty = true;
-        profile.drafting = model.drafting;
-        profile.missing = false;
-        profile.engine_component = model.engine_component.clone();
+        apply_discovered(profile, model);
         if need_profile_id {
             profile.cli_profile = unique;
         }
+    }
+
+    /// 当前配置在模型目录中对应的量化；用于判断「启动」还是「下载」。
+    pub fn selected_catalog_size(&self) -> Option<&CatalogSize> {
+        let profile = self.selected_profile();
+        self.catalog.iter().find_map(|family| {
+            family.sizes.iter().find(|size| {
+                (!profile.model_id.is_empty() && size.id.eq_ignore_ascii_case(&profile.model_id))
+                    || (!profile.quant.is_empty()
+                        && size.label.eq_ignore_ascii_case(&profile.quant)
+                        && family.title.eq_ignore_ascii_case(&profile.model))
+            })
+        })
+    }
+
+    /// 当前配置是否需要下载（模型库里没有对应安装、也没有绑定运行配置）。
+    pub fn download_target(&self) -> Option<DownloadTarget> {
+        let profile = self.selected_profile();
+        if profile.source_config.is_some() && !profile.missing {
+            return None;
+        }
+        if profile.local_path.is_some() {
+            return None;
+        }
+        let size = self.selected_catalog_size()?;
+        if size.installed {
+            return None;
+        }
+        let family = self
+            .catalog
+            .iter()
+            .find(|family| family.sizes.iter().any(|s| s.id == size.id))?;
+        Some(DownloadTarget {
+            family: size.family.clone(),
+            model: size.model.clone(),
+            title: family.title.clone(),
+            quant: size.label.clone(),
+        })
+    }
+
+    /// 已绑定（可启动）或模型库里已安装（绑定后即可启动）。
+    pub fn selected_ready_to_start(&self) -> bool {
+        let profile = self.selected_profile();
+        let bound = profile.source_config.is_some() && !profile.missing;
+        let installed = self
+            .selected_catalog_size()
+            .map(|size| size.installed)
+            .unwrap_or(false);
+        (bound || installed) && !profile.dirty
+    }
+
+    /// 启动前把「已安装但未绑定」或「来源已失效」的配置补上运行来源。
+    fn bind_selected_if_needed(&mut self) {
+        let profile = self.selected_profile();
+        if profile.source_config.is_some() && !profile.missing {
+            return;
+        }
+        let Some(size) = self.selected_catalog_size().cloned() else {
+            return;
+        };
+        let Some(model) = self
+            .available_models
+            .iter()
+            .find(|model| model.id.eq_ignore_ascii_case(&size.id))
+            .cloned()
+        else {
+            return;
+        };
+        self.bind_model(&model);
+        self.state_dirty = true;
+        self.persist();
+    }
+
+    /// 打开下载弹窗并启动后台安装器（模型 + 预测草稿；引擎状态随安装步骤显示）。
+    fn start_download(&mut self) -> Task<Message> {
+        let Some(target) = self.download_target() else {
+            return Task::none();
+        };
+        let Some(cli) = self.cli.clone() else {
+            return Task::none();
+        };
+        if self
+            .download
+            .as_ref()
+            .is_some_and(|job| job.state == DownloadState::Running)
+        {
+            self.dialog = Some(Dialog::Download);
+            return Task::none();
+        }
+        let profile_id = self.selected_profile().id;
+        let drafting = self.selected_profile().drafting;
+        let title = format!("{} · {}", target.title, target.quant);
+        self.log(
+            LogLevel::Info,
+            format!("download requested · {} / {}", target.family, target.model),
+        );
+        let prepare = self.lang().download_stage_prepare().to_owned();
+        self.download = Some(DownloadJob {
+            profile_id,
+            title,
+            target: target.clone(),
+            steps: vec![DownloadStep {
+                title: prepare.clone(),
+                state: StepState::Running,
+            }],
+            current: prepare,
+            progress: None,
+            detail: String::new(),
+            state: DownloadState::Running,
+            started: Instant::now(),
+        });
+        self.dialog = Some(Dialog::Download);
+        let options = self.long_options();
+        let draft_stage = self.lang().download_stage_draft().to_owned();
+        Task::run(
+            download_stream(cli, options, target, drafting, draft_stage),
+            Message::DownloadProgress,
+        )
+    }
+
+    fn apply_download_event(&mut self, event: DownloadEvent) -> Task<Message> {
+        let Some(job) = self.download.as_mut() else {
+            return Task::none();
+        };
+        // 已经结束后还可能收到被放弃的 stderr 转发任务发来的迟到事件；不要再改弹窗。
+        if job.state != DownloadState::Running {
+            return Task::none();
+        }
+        match event {
+            DownloadEvent::Step(title) => {
+                for step in &mut job.steps {
+                    if step.state == StepState::Running {
+                        step.state = StepState::Done;
+                    }
+                }
+                if let Some(step) = job.steps.iter_mut().find(|step| step.title == title) {
+                    step.state = StepState::Running;
+                } else {
+                    job.steps.push(DownloadStep {
+                        title: title.clone(),
+                        state: StepState::Running,
+                    });
+                }
+                job.current = title;
+                job.progress = None;
+            }
+            DownloadEvent::Progress { label, done, total } => {
+                if !label.trim().is_empty() {
+                    job.current = label;
+                }
+                let percent = if total > 0 {
+                    (done as f32 / total as f32 * 100.0).min(100.0)
+                } else {
+                    0.0
+                };
+                job.progress = Some(TaskProgress {
+                    percent,
+                    done_bytes: done,
+                    total_bytes: total,
+                    speed_bps: 0,
+                    eta_s: None,
+                    verifying: false,
+                });
+            }
+            DownloadEvent::Detail(line) => {
+                if !line.trim().is_empty() {
+                    job.detail = line;
+                }
+            }
+            DownloadEvent::Finished { ok, message } => {
+                let state = if ok {
+                    for step in &mut job.steps {
+                        if step.state == StepState::Running {
+                            step.state = StepState::Done;
+                        }
+                    }
+                    DownloadState::Done
+                } else {
+                    if let Some(step) = job
+                        .steps
+                        .iter_mut()
+                        .rev()
+                        .find(|step| step.state == StepState::Running)
+                    {
+                        step.state = StepState::Failed;
+                    }
+                    DownloadState::Failed
+                };
+                job.state = state;
+                if ok {
+                    job.detail.clear();
+                }
+                if !message.trim().is_empty() {
+                    job.detail = message.clone();
+                }
+                job.progress = None;
+                let title = job.title.clone();
+                let job_profile_id = job.profile_id;
+                if ok {
+                    self.log(LogLevel::Ok, format!("download finished · {title}"));
+                } else {
+                    self.log(LogLevel::Error, format!("download failed · {message}"));
+                }
+                let mut tasks = Vec::new();
+                // 选择未下载模型会把配置标成未保存；下载成功后先保存，刷新后才能绑定并启动。
+                if ok
+                    && let Some(index) = self
+                        .profiles
+                        .iter()
+                        .position(|profile| profile.id == job_profile_id)
+                    && self.profiles[index].dirty
+                    && self.profiles[index].source_config.is_none()
+                {
+                    self.selected = index;
+                    tasks.push(self.update(Message::SaveProfile));
+                }
+                tasks.push(self.load_remote());
+                tasks.push(self.poll_service_status(true));
+                return Task::batch(tasks);
+            }
+        }
+        Task::none()
     }
 
     /// 选中目录里的一个量化：已安装则绑定其运行配置，未安装则保留为草稿（不可启动）。
@@ -761,6 +1060,7 @@ impl App {
             ),
             proxy: Some(self.settings.proxy.clone()),
             api_key: None,
+            download_source: self.settings.download_source.clone(),
         }
     }
 
@@ -942,6 +1242,43 @@ impl App {
                 };
                 profile.engine_component = model.engine_component.clone();
             }
+        }
+
+        // 刚下载/刚安装完成、还没有来源配置的草稿：按模型 id 自动绑定，界面随即从「下载」变成「启动」。
+        let bindings: Vec<(usize, DiscoveredModel)> = self
+            .profiles
+            .iter()
+            .enumerate()
+            .filter(|(_, profile)| {
+                profile.source_config.is_none()
+                    && profile.local_path.is_none()
+                    && !profile.dirty
+                    && !profile.model_id.trim().is_empty()
+            })
+            .filter_map(|(index, profile)| {
+                models
+                    .iter()
+                    .find(|model| model.id.eq_ignore_ascii_case(&profile.model_id))
+                    .map(|model| (index, model.clone()))
+            })
+            .collect();
+        for (index, model) in bindings {
+            let need_profile_id = self.profiles[index].cli_profile.trim().is_empty();
+            let owner = self.profiles[index].id;
+            let unique = if need_profile_id {
+                self.unique_cli_profile(&profile_id_for(&model.id), owner)
+            } else {
+                String::new()
+            };
+            apply_discovered(&mut self.profiles[index], &model);
+            if need_profile_id {
+                self.profiles[index].cli_profile = unique;
+            }
+            self.state_dirty = true;
+            self.log(
+                LogLevel::Ok,
+                format!("model installed · bound {}", profile_id_for(&model.id)),
+            );
         }
 
         let mut existing: HashSet<String> = self
@@ -1570,6 +1907,7 @@ impl App {
                 ) {
                     return Task::none();
                 }
+                self.bind_selected_if_needed();
                 self.begin_start(self.selected)
             }
             Message::StartConfirmed(profile) => {
@@ -2415,7 +2753,11 @@ impl App {
                 Task::none()
             }
             Message::RestoreModelDir => {
-                self.settings.model_dir = Settings::defaults().model_dir;
+                // 显式写回便携默认目录；留空会在下次启动时又被旧 CLI 目录自动接管。
+                self.settings.model_dir = crate::model::default_portable_root()
+                    .join("models")
+                    .to_string_lossy()
+                    .into_owned();
                 self.settings_dirty = true;
                 self.toast(self.lang().action_restore_default());
                 Task::none()
@@ -2456,6 +2798,8 @@ impl App {
                 );
                 Task::batch([self.load_remote(), self.poll_service_status(true)])
             }
+            Message::BeginDownload => self.start_download(),
+            Message::DownloadProgress(event) => self.apply_download_event(event),
             Message::CheckUpdates => {
                 if self.checking_updates {
                     return Task::none();
@@ -2721,6 +3065,12 @@ impl App {
                 self.settings_dirty = true;
                 Task::none()
             }
+            Message::SetDownloadSource(value) => {
+                self.settings.download_source = Some(value.clone());
+                storage::save_download_source(&value);
+                self.settings_dirty = true;
+                Task::none()
+            }
             Message::ToggleTray(value) => {
                 // 先记录用户意图，让开关立即反映在界面上；实际结果由 TrayStarted 校正。
                 self.settings.tray = value;
@@ -2825,6 +3175,7 @@ impl App {
                 }
                 self.settings_dirty = true;
                 self.persist();
+                storage::save_download_source(self.settings.download_source_choice());
                 self.toast(self.lang().toast_restored());
                 Task::none()
             }
@@ -3169,12 +3520,20 @@ impl App {
     }
 
     pub fn subscription(&self) -> iced::Subscription<Message> {
+        let downloading = self
+            .download
+            .as_ref()
+            .is_some_and(|job| job.state == DownloadState::Running);
         let live = (self.window_visible && self.page == Page::Overview && self.phase.is_ready())
             || self.settings_dirty
             || self.toast.is_some()
             || !self.tasks.is_empty()
+            || downloading
             || matches!(self.phase, ServicePhase::Starting | ServicePhase::Stopping);
-        let tick = if live {
+        let tick = if downloading {
+            // 不定进度条需要一个更快的节拍才看得出在动。
+            Duration::from_millis(80)
+        } else if live {
             Duration::from_secs(1)
         } else {
             Duration::from_secs(10)
@@ -3205,6 +3564,182 @@ impl App {
     pub fn view(&self) -> iced::Element<'_, Message> {
         crate::ui::view(self)
     }
+}
+
+/// 下载流：先跑安装器（模型 / 预测草稿 / 引擎状态），再按需补 DFlash2 草稿，逐行解析 jsonl 进度。
+fn download_stream(
+    cli: Cli,
+    options: RunOptions,
+    target: DownloadTarget,
+    drafting: Drafting,
+    draft_stage: String,
+) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
+    tokio::spawn(async move {
+        let (ok, mut message) =
+            run_installer_jsonl(cli.install(&target.family, &target.model, &options), &tx).await;
+        if ok && drafting != Drafting::Off {
+            let _ = tx.send(DownloadEvent::Step(draft_stage));
+            let (draft_ok, draft_message) = run_installer_jsonl(
+                cli.drafting_fetch(&target.family, &target.model, drafting.cli_mode(), &options),
+                &tx,
+            )
+            .await;
+            if !draft_ok {
+                // 预测草稿失败不影响已下载的模型本体，只作为提示保留在完成弹窗里。
+                let _ = tx.send(DownloadEvent::Detail(draft_message.clone()));
+                if !draft_message.trim().is_empty() {
+                    message = draft_message;
+                }
+            }
+        }
+        let message = if !ok && message.is_empty() {
+            "installer failed".to_owned()
+        } else {
+            message
+        };
+        let _ = tx.send(DownloadEvent::Finished { ok, message });
+    });
+    iced::futures::stream::poll_fn(move |cx| rx.poll_recv(cx))
+}
+
+/// 运行一条 `--output jsonl` 的安装命令，把事件转成 `DownloadEvent`；返回 (成功, 错误信息)。
+async fn run_installer_jsonl(
+    mut command: tokio::process::Command,
+    tx: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
+) -> (bool, String) {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    command.stdin(std::process::Stdio::null());
+    command.stdout(std::process::Stdio::piped());
+    command.stderr(std::process::Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return (false, format!("无法启动安装器：{error}"));
+        }
+    };
+
+    // 安装器把人类可读的行写到 stderr（JSONL 在 stdout）。引擎组件准备等步骤没有
+    // 字节进度事件，转发其中的下载说明，让弹窗至少显示当前在做什么。
+    let stderr_task = child.stderr.take().map(|stderr| {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt, BufReader};
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                for part in line.split('\r') {
+                    let text = part.trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let lower = text.to_ascii_lowercase();
+                    if lower.starts_with("downloading ")
+                        || lower.contains("modelscope")
+                        || lower.contains("hugging face")
+                        || lower.contains("engine component")
+                    {
+                        let _ = tx.send(DownloadEvent::Detail(text.to_owned()));
+                    }
+                }
+            }
+        })
+    });
+
+    let mut ok = true;
+    let mut message = String::new();
+
+    if let Some(stdout) = child.stdout.take() {
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if value.get("ok").and_then(serde_json::Value::as_bool) == Some(false) {
+                ok = false;
+                message = value
+                    .pointer("/error/message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("下载失败")
+                    .to_owned();
+                let _ = tx.send(DownloadEvent::Detail(message.clone()));
+                continue;
+            }
+            match value.get("event").and_then(serde_json::Value::as_str) {
+                Some("step") => {
+                    let title = value
+                        .get("title")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let label = match value.get("n").and_then(serde_json::Value::as_u64) {
+                        Some(n) => format!("{n}. {title}"),
+                        None => title,
+                    };
+                    let _ = tx.send(DownloadEvent::Step(label));
+                }
+                Some("progress") => {
+                    let _ = tx.send(DownloadEvent::Progress {
+                        label: value
+                            .get("label")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        done: value
+                            .get("done_bytes")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0),
+                        total: value
+                            .get("total_bytes")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0),
+                    });
+                }
+                Some("warning") => {
+                    let text = value
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                    let _ = tx.send(DownloadEvent::Detail(text));
+                }
+                Some("error") => {
+                    ok = false;
+                    message = value
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("下载失败")
+                        .to_owned();
+                    let _ = tx.send(DownloadEvent::Detail(message.clone()));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let success = child
+        .wait()
+        .await
+        .map(|status| status.success())
+        .unwrap_or(false);
+
+    if let Some(mut task) = stderr_task {
+        // 子进程已退出；再限时收尾 stderr，避免孙进程占着管道时一直卡住。
+        if tokio::time::timeout(Duration::from_secs(2), &mut task)
+            .await
+            .is_err()
+        {
+            task.abort();
+        }
+    }
+
+    if !success {
+        ok = false;
+        if message.is_empty() {
+            message = "安装器未正常完成".to_owned();
+        }
+    }
+    (ok, message)
 }
 
 fn poll_due(last_poll: Option<Instant>, seconds: u64) -> bool {

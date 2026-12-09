@@ -14,7 +14,9 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Padding};
 
-use crate::app::{App, Dialog, Message, TaskNotice, TaskProgress, TaskState};
+use crate::app::{
+    App, Dialog, DownloadState, Message, StepState, TaskNotice, TaskProgress, TaskState,
+};
 use crate::i18n::Locale;
 use crate::model::{EngineState, Page, Scope, Tone};
 use crate::{icons, theme};
@@ -106,6 +108,10 @@ fn page_header(app: &App) -> Element<'_, Message> {
 
     let actions = match app.page {
         Page::Overview => Some(overview::header_action(app)),
+        Page::Models => Some(components::small_maybe(
+            lang.action_refresh(),
+            (!app.engine_busy).then_some(Message::RefreshEngines),
+        )),
         Page::Engines => Some(components::small_maybe(
             if app.checking_updates {
                 lang.checking_updates()
@@ -332,6 +338,7 @@ fn dialog_layer(app: &App) -> Element<'_, Message> {
         Dialog::RemoveEngine { engine } => confirm_remove_engine_dialog(app, engine),
         Dialog::History => history_dialog(app),
         Dialog::UpdatePlan => update_plan_dialog(app),
+        Dialog::Download => download_dialog(app),
     };
 
     opaque(
@@ -789,6 +796,128 @@ fn history_dialog(app: &App) -> Element<'_, Message> {
         Some(lang.updates_title()),
         body.into(),
     )
+}
+
+fn download_dialog(app: &App) -> Element<'_, Message> {
+    let lang = app.lang();
+    let Some(job) = app.download.as_ref() else {
+        return dialog_card(lang.download_title(), None, text("—").into());
+    };
+
+    let mut steps = column![].spacing(6);
+    for step in &job.steps {
+        let (color, mark) = match step.state {
+            StepState::Done => (theme::ACCENT, "✓"),
+            StepState::Running => (theme::BLUE, "•"),
+            StepState::Failed => (theme::DANGER, "!"),
+        };
+        steps = steps.push(
+            row![
+                text(mark)
+                    .size(12.0)
+                    .color(color)
+                    .width(Length::Fixed(14.0)),
+                text(&step.title)
+                    .size(12.0)
+                    .color(if step.state == StepState::Running {
+                        theme::TEXT
+                    } else {
+                        theme::MUTED
+                    })
+                    .width(Length::Fill)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            ]
+            .align_y(Alignment::Center),
+        );
+    }
+
+    let mut body = column![
+        text(format!("{} · {}", job.target.title, job.target.quant))
+            .size(13.0)
+            .color(theme::TEXT),
+        steps,
+    ]
+    .spacing(12);
+
+    if let Some(progress) = &job.progress {
+        body = body.push(
+            column![
+                progress_bar(0.0..=100.0, progress.percent)
+                    .girth(Length::Fixed(6.0))
+                    .style(theme::bar(theme::ACCENT)),
+                row![
+                    text(&job.current)
+                        .size(10.5)
+                        .color(theme::SOFT)
+                        .width(Length::Fill)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                    text(format!(
+                        "{:.1} / {:.1} GB · {:.0}%",
+                        progress.done_bytes as f32 / 1e9,
+                        progress.total_bytes as f32 / 1e9,
+                        progress.percent
+                    ))
+                    .size(10.5)
+                    .font(crate::fonts::mono())
+                    .color(theme::MUTED),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(8),
+            ]
+            .spacing(5),
+        );
+    } else if job.state == DownloadState::Running {
+        // 引擎组件准备等步骤没有字节进度：显示一条来回移动的进度条，避免看起来卡死。
+        let elapsed = job.started.elapsed().as_millis() as f32;
+        let cycle = (elapsed % 1800.0) / 1800.0;
+        let pulse = if cycle < 0.5 {
+            cycle * 2.0
+        } else {
+            (1.0 - cycle) * 2.0
+        };
+        body = body.push(
+            column![
+                progress_bar(0.0..=100.0, 6.0 + pulse * 88.0)
+                    .girth(Length::Fixed(6.0))
+                    .style(theme::bar(theme::ACCENT)),
+                text(&job.current)
+                    .size(10.5)
+                    .color(theme::SOFT)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            ]
+            .spacing(5),
+        );
+    }
+
+    let status = match job.state {
+        DownloadState::Running => Some((lang.download_running(), theme::MUTED)),
+        DownloadState::Done => Some((lang.download_done(), theme::ACCENT)),
+        DownloadState::Failed => Some((lang.download_failed(), theme::WARNING)),
+    };
+    if let Some((status, color)) = status {
+        body = body.push(text(status).size(11.5).color(color));
+    }
+
+    if !job.detail.trim().is_empty() {
+        body = body.push(
+            text(&job.detail)
+                .size(10.5)
+                .color(theme::SOFT)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        );
+    }
+
+    if job.state != DownloadState::Running {
+        body = body.push(
+            row![
+                Space::new().width(Length::Fill),
+                secondary(lang.action_close(), Message::CloseDialog),
+            ]
+            .align_y(Alignment::Center),
+        );
+    }
+
+    dialog_card(lang.download_title(), Some(&job.title), body.into())
 }
 
 fn update_plan_dialog(app: &App) -> Element<'_, Message> {

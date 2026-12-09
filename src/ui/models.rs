@@ -220,18 +220,28 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
     let profile = app.selected_profile();
     let running = app.service_profile == Some(app.selected) && app.phase.is_ready();
 
+    let can_start = (app.phase.can_start() || app.phase.is_ready())
+        && app.cli.is_some()
+        && app.selected_ready_to_start();
+    let can_download = app.cli.is_some() && app.download_target().is_some();
     let action_label = if running {
         lang.action_pause()
+    } else if can_start {
+        lang.action_start()
+    } else if can_download {
+        lang.action_download()
     } else {
         lang.action_start()
     };
-    let can_start = (app.phase.can_start() || app.phase.is_ready())
-        && app.cli.is_some()
-        && profile.source_config.is_some()
-        && !profile.missing
-        && !profile.dirty;
-    let action_message =
-        ((running || can_start) && !app.unloading()).then_some(Message::ToggleSelected);
+    let action_message = if running {
+        (!app.unloading()).then_some(Message::ToggleSelected)
+    } else if can_start {
+        (!app.unloading()).then_some(Message::ToggleSelected)
+    } else if can_download {
+        Some(Message::BeginDownload)
+    } else {
+        None
+    };
 
     let remove_message = (!running
         && app.profiles.len() > 1
@@ -491,7 +501,15 @@ fn model_section(app: &App) -> Element<'_, Message> {
                                     lang.local_gguf_unbound().replace("{file}", name)
                                 }
                             }
-                            None => lang.bind_installed_model().to_owned(),
+                            None => {
+                                if app.download_target().is_some() {
+                                    lang.download_needed().to_owned()
+                                } else if app.selected_catalog_size().is_some() {
+                                    lang.bind_installed_model().to_owned()
+                                } else {
+                                    lang.download_unavailable().to_owned()
+                                }
+                            }
                         }
                     } else {
                         lang.missing_file().to_owned()
@@ -520,6 +538,16 @@ fn model_section(app: &App) -> Element<'_, Message> {
             })
             .padding(Padding::from([5.0, 8.0]))
             .width(Length::Fill),
+        );
+    }
+
+    // 模型/量化下拉的数据源为空时，点开只会得到一个空列表；直接说明原因。
+    if app.cli.is_none() || (app.catalog.is_empty() && app.available_models.is_empty()) {
+        content = content.push(
+            text(lang.catalog_unavailable())
+                .size(11.0)
+                .color(theme::WARNING)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
         );
     }
 

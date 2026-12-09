@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-Strata Base UI is a Windows desktop manager for local inference with [Strata](https://github.com/Niko1221/Strata), built with Rust and iced. It provides model profiles, service controls, live metrics, engine maintenance, and a system tray. The CLI, inference engine, and models come from upstream and are not bundled with this source package.
+Strata Base UI is a Windows desktop manager for local inference with [Strata](https://github.com/Niko1221/Strata), built with Rust and iced. It provides model profiles, service controls, live metrics, engine maintenance, and a system tray. The CLI, inference engine, and models come from upstream; the source repository does not commit runtime files, while official portable builds bundle the latest Strata Control runtime, which can be updated later from the app.
 
 ## Build and run
 
@@ -16,9 +16,21 @@ Copy `target\release\strata-base-ui.exe` to a writable directory before launchin
 
 ### Set up the Strata runtime
 
-Get or install the Windows CLI from the [official Strata releases](https://github.com/Niko1221/Strata/releases). You can use either of these options:
+Get the Windows CLI from the [official Strata releases](https://github.com/Niko1221/Strata/releases). For development, the script can drop the latest Control package into `cli\components\control\`:
 
-- **Use a runtime inside the package.** Place a standalone `strata.exe` at `cli\strata.exe`. For a Control package with embedded Python, put the complete version directory under `cli\components\control\<version>\`, keeping `strata.py`, `python\python.exe`, and the accompanying files together.
+```powershell
+.\scripts\fetch-runtime.ps1
+```
+
+You can also reuse an installed runtime and skip the download:
+
+```powershell
+.\scripts\fetch-runtime.ps1 -Source 'D:\path\to\cli\components\control'
+```
+
+Either way, you can connect the runtime as follows:
+
+- **Use a runtime inside the package.** Place a standalone `strata.exe` at `cli\strata.exe`. For a Control package with embedded Python, put the complete version directory under `cli\components\control\<version>\`, keeping `strata.py`, `python\python.exe`, and the accompanying files together. `fetch-runtime.ps1` does this automatically and writes `active.json`.
 - **Point to an installed CLI.** In the same PowerShell session that launches the UI, set `STRATA_CLI` to an absolute path to a trusted `strata.exe` or the Control package's `bin\strata.cmd`. The `.cmd` entry requires Python and `strata.py` from the same Control package. For example:
 
   ```powershell
@@ -27,6 +39,20 @@ Get or install the Windows CLI from the [official Strata releases](https://githu
   ```
 
 Runtime discovery defaults to the package. Clear `STRATA_CLI` and restart to switch back to the bundled location. Strata model run configurations (`strata-*.json`) are discovered in `cli\install`. You can copy existing configuration files there as long as the model files they reference remain accessible.
+
+### Package a portable release
+
+`package-release.ps1` ensures a usable runtime exists under `cli\components\control` (downloading the latest one if needed), builds the release, and packages the executable, license, `START-HERE.txt`, `Prepare-Model.cmd`, and the active Control runtime into `release\`:
+
+```powershell
+.\scripts\package-release.ps1
+# Repackage without rebuilding:
+.\scripts\package-release.ps1 -SkipBuild
+# Use a specific local runtime:
+.\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\cli\components\control'
+```
+
+Packaging copies only the Control runtime itself and never `cli\manager`, `cli\install`, `cli\models`, `cli\profiles`, logs, or credentials. The runtime can still be upgraded later through the in-app updater.
 
 ## Data and configuration
 
@@ -44,7 +70,7 @@ Release builds use `cli\` alongside the executable. Standard Cargo development b
 
 You can explicitly choose other model and engine directories in Settings. Changing a directory does not move existing files. The app stores API keys in Windows Credential Manager. Recognized external Strata instances are shown as read-only.
 
-`cli\` may contain credentials, proxy settings, model paths, and local logs. Include only source and documentation in a public source release; do not commit or package a `cli\` directory that has been used.
+`cli\` may contain credentials, proxy settings, model paths, and local logs. Do not commit or package a used `cli\` directory; `scripts\package-release.ps1` copies only the pristine Control runtime and excludes the ignored configuration and model data.
 
 ## Design and license
 
