@@ -3674,11 +3674,19 @@ fn download_stream(
     control: Arc<DownloadControl>,
 ) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
+    // 安装器的引擎步骤经 `strata_control.updater` 下载，事件里没有字节数；该下载器把
+    // 半截文件写在 `<components>\.updates\partial\*.part`，这里交给 stderr/轮询补充进度。
+    let parts_dir = options
+        .components_dir
+        .as_ref()
+        .filter(|dir| !dir.trim().is_empty())
+        .map(|dir| std::path::Path::new(dir).join(".updates").join("partial"));
     tokio::spawn(async move {
         let (ok, mut message) = run_installer_jsonl(
             cli.install(&target.family, &target.model, &options),
             &tx,
             &control,
+            parts_dir.clone(),
         )
         .await;
         // 用户点了停止：不再继续下载预测草稿，也不再改写弹窗状态。
@@ -3688,6 +3696,7 @@ fn download_stream(
                 cli.drafting_fetch(&target.family, &target.model, drafting.cli_mode(), &options),
                 &tx,
                 &control,
+                parts_dir,
             )
             .await;
             if !draft_ok {
@@ -3713,6 +3722,7 @@ async fn run_installer_jsonl(
     mut command: tokio::process::Command,
     tx: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
     control: &Arc<DownloadControl>,
+    parts_dir: Option<std::path::PathBuf>,
 ) -> (bool, String) {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -3744,6 +3754,10 @@ async fn run_installer_jsonl(
 
     // 安装器把人类可读的行写到 stderr（JSONL 在 stdout）。引擎组件准备等步骤没有
     // 字节进度事件，转发其中的下载说明，让弹窗至少显示当前在做什么。
+    // 引擎下载只打印 "Downloading ... (N MB)" 这一句，没有字节事件；记下总大小，
+    // 交给下面的轮询按 `.part` 文件大小补出真实进度。
+    let engine_total: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
+    let stderr_total = engine_total.clone();
     let stderr_task = child.stderr.take().map(|stderr| {
         let tx = tx.clone();
         tokio::spawn(async move {
@@ -3755,6 +3769,11 @@ async fn run_installer_jsonl(
                     if text.is_empty() {
                         continue;
                     }
+                    if let Some(total) = engine_download_total(text) {
+                        if let Ok(mut slot) = stderr_total.lock() {
+                            *slot = Some(total);
+                        }
+                    }
                     let lower = text.to_ascii_lowercase();
                     if lower.starts_with("downloading ")
                         || lower.contains("modelscope")
@@ -3764,6 +3783,36 @@ async fn run_installer_jsonl(
                         let _ = tx.send(DownloadEvent::Detail(text.to_owned()));
                     }
                 }
+            }
+        })
+    });
+
+    // 引擎包由 `strata_control.updater` 下载到 `<components>\.updates\partial`；它把进度事件
+    // 丢给了上层没用到的回调，所以这里按半截文件大小补进度。只取最近修改的 `.part`，
+    // 避免把以前中断留下的其他半截文件算进来。
+    let parts_task = parts_dir.map(|dir| {
+        let tx = tx.clone();
+        let total = engine_total.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_millis(500));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            // 只看本次安装开始后写过的半截文件：以前中断留下的 .part 不会冒充进度。
+            let since = std::time::SystemTime::now();
+            loop {
+                tick.tick().await;
+                let Some(total) = total.lock().ok().and_then(|slot| *slot) else {
+                    continue;
+                };
+                let Some(done) = newest_part_bytes(&dir, since) else {
+                    continue;
+                };
+                let done = done.min(total);
+                let _ = tx.send(DownloadEvent::Progress {
+                    // 保持步骤标题作为当前行，数值由 total 决定是否显示进度条。
+                    label: String::new(),
+                    done,
+                    total,
+                });
             }
         })
     });
@@ -3854,6 +3903,9 @@ async fn run_installer_jsonl(
             task.abort();
         }
     }
+    if let Some(task) = parts_task {
+        task.abort();
+    }
 
     // 安装器已退出（正常或停止）；清掉句柄，Job 关闭时顺手收掉任何残留的派生下载进程。
     control.clear();
@@ -3877,6 +3929,44 @@ fn push_sample(queue: &mut std::collections::VecDeque<f32>, value: f32) {
         queue.pop_front();
     }
     queue.push_back(value);
+}
+
+/// 引擎组件的下载行：`Downloading the engine for X 0.1.2 (237 MB)`；返回总字节数。
+/// 引擎下载没有 jsonl 字节事件，只靠这一句拿到总大小。
+fn engine_download_total(line: &str) -> Option<u64> {
+    let rest = line.strip_prefix("Downloading ")?;
+    let (_, size) = rest.rsplit_once(" (")?;
+    let mb: u64 = size.strip_suffix(" MB)")?.trim().parse().ok()?;
+    (mb > 0).then(|| mb.saturating_mul(1_000_000))
+}
+
+/// `<components>\.updates\partial` 里最近写入的半截文件大小；没有正在写的文件返回 None。
+/// `since` 之前的文件视为以前中断留下的，不参与本次进度。
+fn newest_part_bytes(dir: &std::path::Path, since: std::time::SystemTime) -> Option<u64> {
+    let floor = since
+        .checked_sub(Duration::from_secs(2))
+        .unwrap_or(std::time::UNIX_EPOCH);
+    let mut best: Option<(std::time::SystemTime, u64)> = None;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("part") {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        if modified < floor {
+            continue;
+        }
+        if best.is_none_or(|(when, _)| modified >= when) {
+            best = Some((modified, meta.len()));
+        }
+    }
+    best.map(|(_, len)| len)
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -4078,5 +4168,43 @@ fn summarize_update(value: &serde_json::Value) -> (String, bool) {
         ("已是最新".to_owned(), false)
     } else {
         (parts.join(" · "), update)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_engine_download_total() {
+        assert_eq!(
+            engine_download_total("Downloading the engine for Qwen4-35B-A3B 0.1.9 (237 MB)"),
+            Some(237_000_000)
+        );
+        assert_eq!(
+            engine_download_total("Downloading from ModelScope (https://example.invalid)"),
+            None
+        );
+        assert_eq!(
+            engine_download_total("Downloading the ready-made Strata engine ..."),
+            None
+        );
+    }
+
+    #[test]
+    fn newest_part_bytes_ignores_other_files() {
+        let dir = std::env::temp_dir().join(format!("strata-parts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let since = std::time::SystemTime::now();
+        std::fs::write(dir.join("engine.part"), b"12345").unwrap();
+        std::fs::write(dir.join("engine.archive"), b"ignored").unwrap();
+
+        assert_eq!(newest_part_bytes(&dir, since), Some(5));
+        // 本次安装开始之前留下的半截文件不算进度。
+        let later = since + Duration::from_secs(10);
+        assert_eq!(newest_part_bytes(&dir, later), None);
+        assert_eq!(newest_part_bytes(&dir.join("missing"), since), None);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
