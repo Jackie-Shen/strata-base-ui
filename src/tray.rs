@@ -2,12 +2,13 @@
 
 use std::sync::Mutex;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+const TOOLTIP: &str = "Strata · 本地推理控制台";
 
 #[derive(Debug, Clone, Copy)]
 pub enum Action {
@@ -18,19 +19,22 @@ pub enum Action {
 }
 
 static EVENTS: OnceLock<Mutex<Vec<Action>>> = OnceLock::new();
-static RUNNING: AtomicBool = AtomicBool::new(false);
+static READY: Mutex<bool> = Mutex::new(false);
 
 fn events() -> &'static Mutex<Vec<Action>> {
     EVENTS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
 pub fn start() -> bool {
-    if RUNNING.swap(true, Ordering::SeqCst) {
+    let Ok(mut ready) = READY.lock() else {
+        return false;
+    };
+    if *ready {
         return true;
     }
 
     let (ready_tx, ready_rx) = channel::<bool>();
-    std::thread::Builder::new()
+    let thread = std::thread::Builder::new()
         .name("strata-tray".to_owned())
         .spawn(move || {
             let menu = Menu::new();
@@ -42,7 +46,6 @@ pub fn start() -> bool {
 
             if let Err(error) = menu.append_items(&[&show, &toggle, &copy, &separator, &quit]) {
                 let _ = ready_tx.send(false);
-                RUNNING.store(false, Ordering::SeqCst);
                 eprintln!("tray menu: {error}");
                 return;
             }
@@ -51,7 +54,6 @@ pub fn start() -> bool {
                 Ok(icon) => icon,
                 Err(error) => {
                     let _ = ready_tx.send(false);
-                    RUNNING.store(false, Ordering::SeqCst);
                     eprintln!("tray icon: {error}");
                     return;
                 }
@@ -60,35 +62,52 @@ pub fn start() -> bool {
             let tray = match TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 .with_icon(icon)
-                .with_tooltip("Strata · 本地推理控制台")
+                .with_tooltip(TOOLTIP)
+                .with_menu_on_left_click(false)
                 .build()
             {
                 Ok(tray) => tray,
                 Err(error) => {
                     let _ = ready_tx.send(false);
-                    RUNNING.store(false, Ordering::SeqCst);
                     eprintln!("tray build: {error}");
                     return;
                 }
             };
 
-            // Windows 11 默认把新应用的托盘图标收进 ^ 溢出区。用户找不到图标时
-            // 会以为“最小化没反应”，所以这里在不覆盖用户选择的前提下把图标提到
-            // 托盘区；本次会话再让资源管理器重新读取一次。
-            let mut promotion_checked = false;
+            // Windows 上 build() 成功只代表建好了托盘窗口。用实际的 Shell
+            // 更新结果确认图标已注册；溢出区里的图标也能通过此检查。
+            if let Err(error) = tray.set_tooltip(Some(TOOLTIP)) {
+                let _ = ready_tx.send(false);
+                eprintln!("tray registration: {error}");
+                return;
+            }
 
-            let _ = ready_tx.send(true);
+            if ready_tx.send(true).is_err() {
+                return;
+            }
+
+            if promote_icon() {
+                let _ = tray.set_visible(false);
+                let _ = tray.set_visible(true);
+            }
 
             loop {
-                if !promotion_checked {
-                    promotion_checked = true;
-                    if promote_icon() {
-                        let _ = tray.set_visible(false);
-                        let _ = tray.set_visible(true);
+                pump_messages();
+
+                while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+                    if matches!(
+                        event,
+                        TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        }
+                    ) {
+                        if let Ok(mut events) = events().lock() {
+                            events.push(Action::Show);
+                        }
                     }
                 }
-
-                pump_messages();
 
                 while let Ok(event) = MenuEvent::receiver().try_recv() {
                     let id = event.id.as_ref();
@@ -108,14 +127,13 @@ pub fn start() -> bool {
 
                 std::thread::sleep(Duration::from_millis(30));
             }
+        });
 
-            RUNNING.store(false, Ordering::SeqCst);
-        })
-        .ok();
-
-    ready_rx
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap_or(false)
+    *ready = thread.is_ok()
+        && ready_rx
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap_or(false);
+    *ready
 }
 
 pub fn drain() -> Vec<Action> {

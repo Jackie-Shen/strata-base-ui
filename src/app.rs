@@ -3327,16 +3327,14 @@ impl App {
                     self.toast(self.lang().toast_tray_unavailable());
                     return Task::none();
                 }
+                let Some(id) = self.window_id else {
+                    return Task::none();
+                };
                 self.dialog = None;
                 self.persist();
                 self.window_visible = false;
                 self.log(LogLevel::Info, "window hidden to tray");
-                // 原生 Hide 与 iced 的 Hidden 一起用，确保任务栏按钮也一并消失。
-                platform::hide_main_window();
-                match self.window_id {
-                    Some(id) => window::set_mode(id, window::Mode::Hidden),
-                    None => Task::none(),
-                }
+                window::set_mode(id, window::Mode::Hidden)
             }
             Message::RequestQuit => {
                 if self.quitting {
@@ -3386,20 +3384,21 @@ impl App {
                 iced::exit()
             }
             Message::TrayAction(action) => match action {
-                tray::Action::Show => {
-                    self.window_visible = true;
-                    platform::show_main_window();
-                    match self.window_id {
-                        Some(id) => window::set_mode(id, window::Mode::Windowed),
-                        None => Task::none(),
-                    }
-                }
+                tray::Action::Show => match self.window_id {
+                    Some(id) => window::set_mode(id, window::Mode::Windowed)
+                        .chain(window::minimize(id, false))
+                        .chain(window::gain_focus(id)),
+                    None => Task::none(),
+                },
                 tray::Action::ToggleService => {
                     // 局域网启动会要求确认 Token；窗口隐藏时先把界面带回前台。
-                    if self.selected_profile().scope == Scope::Lan && !self.phase.is_ready() {
-                        platform::show_main_window();
-                    }
-                    self.update(Message::ServiceAction)
+                    let show =
+                        if self.selected_profile().scope == Scope::Lan && !self.phase.is_ready() {
+                            self.update(Message::TrayAction(tray::Action::Show))
+                        } else {
+                            Task::none()
+                        };
+                    show.chain(self.update(Message::ServiceAction))
                 }
                 tray::Action::CopyUrl => self.update(Message::CopyBaseUrl),
                 tray::Action::Quit => self.update(Message::RequestQuit),

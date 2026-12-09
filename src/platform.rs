@@ -11,7 +11,7 @@ use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 #[cfg(windows)]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, IsIconic, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
+    FindWindowW, IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow,
 };
 
 const MUTEX: &str = "Local\\StrataBaseUI.SingleInstance";
@@ -57,18 +57,6 @@ pub fn show_main_window() {
                 ShowWindow(hwnd, SW_SHOW);
             }
             SetForegroundWindow(hwnd);
-        }
-    }
-}
-
-/// 隐藏主窗口（不出现在任务栏）。托盘恢复时由 `show_main_window` 再显示。
-pub fn hide_main_window() {
-    #[cfg(windows)]
-    unsafe {
-        let title = wide(WINDOW_TITLE);
-        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-        if !hwnd.is_null() {
-            ShowWindow(hwnd, SW_HIDE);
         }
     }
 }
