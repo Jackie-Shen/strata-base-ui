@@ -144,6 +144,7 @@ pub enum Message {
     WindowResized(iced::Size),
     WindowFocused,
     MinimizeToTray,
+    TrayStarted(bool),
     RequestQuit,
     QuitAfterStop,
     TrayAction(tray::Action),
@@ -3280,19 +3281,43 @@ impl App {
                 {
                     let _ = self.cancel_download();
                 }
+                // 关闭一定先询问，绝不静默退出。托盘之前没起来时再补启动一次，
+                // 成功后弹窗里才会出现“最小化到托盘”。
+                self.dialog = Some(Dialog::CloseConfirm);
                 if self.tray_active {
-                    self.dialog = Some(Dialog::CloseConfirm);
                     Task::none()
                 } else {
-                    // 托盘不可用时没有“最小化到托盘”的去处，直接按退出处理。
-                    self.update(Message::RequestQuit)
+                    Task::perform(
+                        async {
+                            tokio::task::spawn_blocking(tray::start)
+                                .await
+                                .unwrap_or(false)
+                        },
+                        Message::TrayStarted,
+                    )
                 }
             }
+            Message::TrayStarted(active) => {
+                self.tray_active = active;
+                if active {
+                    self.log(LogLevel::Ok, "system tray ready");
+                } else {
+                    self.log(LogLevel::Warn, "system tray unavailable");
+                }
+                Task::none()
+            }
             Message::MinimizeToTray => {
+                if !self.tray_active {
+                    // 没有托盘图标就隐藏窗口会变成“找不回来”的假退出，保持窗口不动。
+                    self.toast(self.lang().toast_tray_unavailable());
+                    return Task::none();
+                }
                 self.dialog = None;
                 self.persist();
                 self.window_visible = false;
                 self.log(LogLevel::Info, "window hidden to tray");
+                // 原生 Hide 与 iced 的 Hidden 一起用，确保任务栏按钮也一并消失。
+                platform::hide_main_window();
                 match self.window_id {
                     Some(id) => window::set_mode(id, window::Mode::Hidden),
                     None => Task::none(),
@@ -3315,14 +3340,17 @@ impl App {
                             let instance = self.service_instance.clone();
                             return Task::perform(
                                 async move {
-                                    let _ = cli
-                                        .runtime_stop(
+                                    // 退出不能被 CLI 卡住：最多等 6 秒，然后无论如何关掉界面。
+                                    let _ = tokio::time::timeout(
+                                        Duration::from_secs(6),
+                                        cli.runtime_stop(
                                             &profile.cli_profile,
                                             (!owner.is_empty()).then_some(owner.as_str()),
                                             (!instance.is_empty()).then_some(instance.as_str()),
                                             &options,
-                                        )
-                                        .await;
+                                        ),
+                                    )
+                                    .await;
                                 },
                                 |()| Message::QuitAfterStop,
                             );

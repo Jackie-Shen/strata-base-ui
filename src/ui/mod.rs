@@ -600,17 +600,26 @@ fn confirm_remove_arg_dialog(app: &App) -> Element<'_, Message> {
 
 fn close_confirm_dialog(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
+    let mut actions = row![
+        Space::new().width(Length::Fill),
+        secondary(lang.action_cancel(), Message::CloseDialog),
+    ]
+    .spacing(8);
+    // 托盘没起来时不要给出“最小化到托盘”，否则窗口会藏起来却找不回来。
+    if app.tray_active {
+        actions = actions.push(secondary(lang.close_to_tray(), Message::MinimizeToTray));
+    }
+    actions = actions.push(components::danger(lang.close_exit(), Message::RequestQuit));
+
     let body = column![
-        text(lang.close_confirm_body())
-            .size(12.5)
-            .color(theme::MUTED),
-        row![
-            Space::new().width(Length::Fill),
-            secondary(lang.action_cancel(), Message::CloseDialog),
-            secondary(lang.close_to_tray(), Message::MinimizeToTray),
-            components::danger(lang.close_exit(), Message::RequestQuit),
-        ]
-        .spacing(8),
+        text(if app.tray_active {
+            lang.close_confirm_body()
+        } else {
+            lang.close_confirm_body_no_tray()
+        })
+        .size(12.5)
+        .color(theme::MUTED),
+        actions,
     ]
     .spacing(14);
 

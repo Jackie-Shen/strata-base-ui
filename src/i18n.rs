@@ -267,7 +267,8 @@ strings! {
     close_to_tray: "最小化到托盘" / "Minimize to tray",
     close_exit: "直接退出" / "Quit now",
     close_confirm_title: "关闭 Strata" / "Close Strata",
-    close_confirm_body: "要最小化到系统托盘继续运行，还是直接退出并停止服务？" / "Minimize to the system tray and keep running, or quit and stop the service?",
+    close_confirm_body: "最小化后会继续在系统托盘运行（图标可能收在任务栏的 ^ 里）。要最小化到托盘，还是直接退出？" / "Minimizing keeps Strata running in the system tray (the icon may be under the taskbar ^). Minimize to tray, or quit now?",
+    close_confirm_body_no_tray: "系统托盘当前不可用，可以直接退出并停止服务。" / "The system tray is unavailable, so you can quit and stop the service.",
     language: "界面语言" / "Language",
     maintenance: "MAINTENANCE" / "MAINTENANCE",
     updates_title: "更新与维护" / "Updates & maintenance",
@@ -346,6 +347,7 @@ strings! {
     import_pending: "导入接口尚未接入，当前版本仅保留入口。" / "The import bridge is not wired yet in this build.",
 
     toast_copied: "已复制到剪贴板" / "Copied to clipboard",
+    toast_tray_unavailable: "系统托盘不可用，无法最小化到托盘" / "System tray unavailable; cannot minimize to tray",
     toast_saved: "配置已保存" / "Profile saved",
     toast_started: "已提交启动请求" / "Start requested",
     toast_stopped: "服务已停止" / "Service stopped",

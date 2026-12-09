@@ -57,7 +57,7 @@ pub fn start() -> bool {
                 }
             };
 
-            let _tray = match TrayIconBuilder::new()
+            let tray = match TrayIconBuilder::new()
                 .with_menu(Box::new(menu))
                 .with_icon(icon)
                 .with_tooltip("Strata · 本地推理控制台")
@@ -72,9 +72,22 @@ pub fn start() -> bool {
                 }
             };
 
+            // Windows 11 默认把新应用的托盘图标收进 ^ 溢出区。用户找不到图标时
+            // 会以为“最小化没反应”，所以这里在不覆盖用户选择的前提下把图标提到
+            // 托盘区；本次会话再让资源管理器重新读取一次。
+            let mut promotion_checked = false;
+
             let _ = ready_tx.send(true);
 
             loop {
+                if !promotion_checked {
+                    promotion_checked = true;
+                    if promote_icon() {
+                        let _ = tray.set_visible(false);
+                        let _ = tray.set_visible(true);
+                    }
+                }
+
                 pump_messages();
 
                 while let Ok(event) = MenuEvent::receiver().try_recv() {
@@ -133,6 +146,64 @@ pub fn subscription() -> iced::Subscription<Action> {
 fn make_icon() -> Result<Icon, String> {
     const SIZE: u32 = 32;
     Icon::from_rgba(crate::icons::mark_rgba(SIZE), SIZE, SIZE).map_err(|error| error.to_string())
+}
+
+/// 让 Windows 11 把托盘图标放进任务栏托盘区，而不是默认的 ^ 溢出区。
+///
+/// 系统把用户选择保存在 `HKCU\Control Panel\NotifyIconSettings`。这里只补
+/// `IsPromoted` 缺省的情况，用户主动收起（0）时保持不动。资源管理器刚注册
+/// 图标时键值可能还没写出来，所以稍等重试几次。
+#[cfg(windows)]
+fn promote_icon() -> bool {
+    use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WRITE};
+
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let exe = exe.to_string_lossy().to_lowercase();
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let Ok(root) =
+        hkcu.open_subkey_with_flags(r"Control Panel\NotifyIconSettings", KEY_READ | KEY_WRITE)
+    else {
+        return false;
+    };
+
+    let mut changed = false;
+    for _ in 0..10 {
+        let mut found = false;
+        for name in root.enum_keys().flatten() {
+            let Ok(key) = root.open_subkey_with_flags(&name, KEY_READ | KEY_WRITE) else {
+                continue;
+            };
+            let Ok(path) = key.get_value::<String, _>("ExecutablePath") else {
+                continue;
+            };
+            if path.to_lowercase() != exe {
+                continue;
+            }
+            found = true;
+            if key.get_value::<u32, _>("IsPromoted").is_err() {
+                if key.set_value("IsPromoted", &1u32).is_ok() {
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            return true;
+        }
+        if found {
+            // 已经有明确的用户选择，尊重它。
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn promote_icon() -> bool {
+    false
 }
 
 fn pump_messages() {
