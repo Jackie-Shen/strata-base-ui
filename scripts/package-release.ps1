@@ -146,7 +146,7 @@ foreach ($dir in @($stage, $zipRoot)) {
 }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'config') | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $stage 'models') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $stage 'cli\models') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'components\control') | Out-Null
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'strata-base-ui.exe')
@@ -171,11 +171,11 @@ $startHere = @(
     '',
     '1. 将整个 ZIP 解压到可写目录，双击 strata-base-ui.exe。',
     '2. 首次使用可双击 Prepare-Model.cmd，按提示准备适合本机的模型（需要联网和足够的磁盘空间）。准备完成后重启应用，在模型库选择已准备的模型，保存配置并启动服务。也可把已有的 Strata 运行配置复制到 cli/install，原模型文件需保持可访问。',
-    '3. 已内置 Strata CLI 与 Python，模型和推理引擎按需下载。应用配置写入 config/，模型写入 models/，运行时组件写入 components/，其余运行数据写入 cli/。',
+    '3. 已内置 Strata CLI 与 Python，模型和推理引擎按需下载。应用配置写入 config/，模型默认写入 cli/models/，运行时组件写入 components/，其余运行数据写入 cli/。',
     '',
     '1. Extract the entire ZIP to a writable directory and double-click strata-base-ui.exe.',
     '2. To prepare your first model, run Prepare-Model.cmd and follow its prompts. This requires internet access and sufficient free disk space. Restart the app, select the prepared model in the model library, save the profile, and start the service. You can also copy existing Strata run configurations to cli/install if their model files are still accessible.',
-    '3. The CLI and Python are included. Models and inference engines are downloaded as needed. App settings live in config/; models in models/; runtime components in components/; other runtime data in cli/.',
+    '3. The CLI and Python are included. Models and inference engines are downloaded as needed. App settings live in config/; models default to cli/models/; runtime components in components/; other runtime data in cli/.',
     '',
     "Strata Control $($runtime.Version): https://github.com/Niko1221/Strata/releases",
     'License: see LICENSE and the third-party notices included with Control.'
@@ -192,7 +192,7 @@ $prepareModel = @(
     'setlocal',
     'set "ROOT=%~dp0cli"',
     'set "CONFIG=%~dp0config"',
-    'set "MODELS=%~dp0models"',
+    'set "MODELS=%~dp0cli\models"',
     'set "COMPONENTS=%~dp0components"',
     "set `"CONTROL=%COMPONENTS%\control\$($runtime.Folder)`"",
     'if not exist "%CONTROL%\python\python.exe" (',

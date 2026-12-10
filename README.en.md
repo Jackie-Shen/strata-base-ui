@@ -52,16 +52,16 @@ Runtime discovery defaults to the package. Clear `STRATA_CLI` and restart to swi
 .\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\components\control'
 ```
 
-Packaging copies only the Control runtime itself and never `config\`, `models\`, `components\`, `cli\install`, `cli\profiles`, logs, or credentials. The runtime can still be upgraded later through the in-app updater.
+Packaging copies only the Control runtime itself and never `config\`, `models\`, `cli\models`, `components\`, `cli\install`, `cli\profiles`, logs, or credentials. The runtime can still be upgraded later through the in-app updater.
 
 ## Data and configuration
 
-Release builds use `config\`, `models\`, `components\`, and `cli\` alongside the executable. Standard Cargo development builds in `target\debug` use the same directories at the project root. The legacy `cli\manager\` directory is copied into `config\` on first launch; legacy `cli\models` and `cli\components` are merged into the program root without overwriting existing files.
+Release builds use `config\`, `components\`, and `cli\` alongside the executable; models default to `cli\models\`. Standard Cargo development builds in `target\debug` use the same directories at the project root. The legacy `cli\manager\` directory is copied into `config\` on first launch; legacy `cli\components` is merged into the program root without overwriting existing files. If an existing install still keeps models in the program-root `models`, that directory stays in use as an explicit setting so saved run configurations keep working; new downloads default to `cli\models`.
 
 | Directory | Contents |
 | --- | --- |
 | `config` | App settings, model profiles, CLI settings, and generated run configurations |
-| `models` | Newly downloaded models |
+| `cli\models` | Newly downloaded models (default directory) |
 | `components` | CLI runtime and engine components |
 | `cli\install` | Strata model run configurations |
 | `cli\profiles`, `cli\presets` | CLI profiles and presets |

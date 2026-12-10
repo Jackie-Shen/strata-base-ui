@@ -52,16 +52,16 @@ cargo build --release --locked
 .\scripts\package-release.ps1 -RuntimeSource 'D:\path\to\components\control'
 ```
 
-打包只复制 Control 运行时本身，不会带上 `config\`、`models\`、`components\`、`cli\install`、`cli\profiles`、日志或凭据。运行时之后仍可通过应用内的更新功能升级。
+打包只复制 Control 运行时本身，不会带上 `config\`、`models\`、`cli\models`、`components\`、`cli\install`、`cli\profiles`、日志或凭据。运行时之后仍可通过应用内的更新功能升级。
 
 ## 数据和配置
 
-发布版使用可执行文件旁的 `config\`、`models\`、`components\` 和 `cli\`。使用标准 Cargo `target\debug` 目录开发时使用项目根目录下的同名目录。旧版本的 `cli\manager\` 会在首次启动时自动复制到 `config\`；旧的 `cli\models`、`cli\components` 会合并到程序根目录，不覆盖已有文件。
+发布版使用可执行文件旁的 `config\`、`components\` 和 `cli\`，模型默认放在 `cli\models\`。使用标准 Cargo `target\debug` 目录开发时使用项目根目录下的同名目录。旧版本的 `cli\manager\` 会在首次启动时自动复制到 `config\`；旧的 `cli\components` 会合并到程序根目录，不覆盖已有文件。已有安装的模型如果仍在程序根 `models`，会作为显式目录继续使用，避免既有运行配置失效；新模型默认写入 `cli\models`。
 
 | 目录 | 内容 |
 | --- | --- |
 | `config` | 应用设置、模型运行档案、CLI 设置和生成的运行配置 |
-| `models` | 新下载的模型 |
+| `cli\models` | 新下载的模型（默认目录） |
 | `components` | CLI 运行时和引擎组件 |
 | `cli\install` | Strata 模型运行配置 |
 | `cli\profiles`、`cli\presets` | CLI profiles 和预设 |

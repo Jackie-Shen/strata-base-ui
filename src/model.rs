@@ -508,7 +508,12 @@ impl Settings {
     }
 
     pub fn models_dir(&self) -> PathBuf {
-        asset_dir(&self.model_dir, "models")
+        let path = self.model_dir.trim();
+        if path.is_empty() {
+            default_models_root()
+        } else {
+            app_install_root().join(path)
+        }
     }
 
     /// 下载来源；未设置时交给 CLI 的 download-source.json 决定。
@@ -550,9 +555,9 @@ pub fn app_install_root() -> PathBuf {
     exe_dir.to_path_buf()
 }
 
-/// 默认模型目录：`<程序目录>\models`（开发时即 `<项目根>\models`）。
+/// 默认模型目录：`<程序目录>\cli\models`（开发时即 `<项目根>\cli\models`）。
 pub fn default_models_root() -> PathBuf {
-    app_install_root().join("models")
+    default_portable_root().join("models")
 }
 
 /// 默认引擎/组件目录：`<程序目录>\components`（开发时即 `<项目根>\components`）。
@@ -560,7 +565,7 @@ pub fn default_components_root() -> PathBuf {
     app_install_root().join("components")
 }
 
-/// 默认便携目录：`<程序目录>\cli`（开发时即 `<项目根>\cli`），只放 CLI 自身的运行数据。
+/// 默认便携目录：`<程序目录>\cli`（开发时即 `<项目根>\cli`），放 CLI 运行数据与默认模型目录。
 pub fn default_portable_root() -> PathBuf {
     app_install_root().join("cli")
 }
