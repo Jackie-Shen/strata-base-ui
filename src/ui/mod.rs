@@ -146,7 +146,9 @@ fn page_header(app: &App) -> Element<'_, Message> {
         header = header.push(actions);
     }
     column![
-        container(header).padding(Padding::from([14.0, 24.0])),
+        container(container(header).width(Length::Fill).max_width(1280))
+            .padding(Padding::from([16.0, 24.0]))
+            .center_x(Length::Fill),
         components::divider(),
     ]
     .into()

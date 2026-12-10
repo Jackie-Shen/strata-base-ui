@@ -17,18 +17,22 @@ use crate::ui::components::{self, badge, divider, primary_icon_maybe, secondary,
 use crate::{icons, ui::components::danger_icon_maybe};
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    column![
-        runtime_strip(app),
-        row![
-            profile_list(app),
-            keyed_column![(app.selected_profile().id, profile_editor(app))].width(Length::Fill),
-        ]
+    let compact = app.settings.window_width < 1080.0;
+    let list = profile_list(app, compact);
+    let editor =
+        keyed_column![(app.selected_profile().id, profile_editor(app))].width(Length::Fill);
+    let layout: Element<'_, Message> = if compact {
+        column![list, editor].spacing(14).into()
+    } else {
+        row![list, editor]
+            .spacing(14)
+            .align_y(Alignment::Start)
+            .into()
+    };
+    column![runtime_strip(app), layout]
         .spacing(14)
-        .align_y(Alignment::Start),
-    ]
-    .spacing(14)
-    .width(Length::Fill)
-    .into()
+        .width(Length::Fill)
+        .into()
 }
 
 fn runtime_strip(app: &App) -> Element<'_, Message> {
@@ -120,7 +124,7 @@ fn runtime_strip(app: &App) -> Element<'_, Message> {
         .into()
 }
 
-fn profile_list(app: &App) -> Element<'_, Message> {
+fn profile_list(app: &App, compact: bool) -> Element<'_, Message> {
     let lang = app.lang();
 
     let mut items = column![].spacing(6);
@@ -144,7 +148,9 @@ fn profile_list(app: &App) -> Element<'_, Message> {
             head,
             divider(),
             container(scrollable(items).style(theme::scroll).width(Length::Fill)).max_height(
-                if app.settings.window_height < 700.0 {
+                if compact {
+                    152
+                } else if app.settings.window_height < 700.0 {
                     250
                 } else {
                     380
@@ -155,11 +161,13 @@ fn profile_list(app: &App) -> Element<'_, Message> {
     )
     .style(theme::panel)
     .padding(14)
-    .width(Length::Fixed(if app.settings.window_width < 1140.0 {
-        196.0
+    .width(if compact {
+        Length::Fill
+    } else if app.settings.window_width < 1140.0 {
+        Length::Fixed(196.0)
     } else {
-        232.0
-    }))
+        Length::Fixed(232.0)
+    })
     .into()
 }
 
@@ -582,15 +590,23 @@ fn model_section(app: &App) -> Element<'_, Message> {
         .selected_catalog_size()
         .map(|size| size.images)
         .unwrap_or(true);
-    let mut image_controls = row![
+    let mut image_controls = column![
         checkbox(profile.images && images_supported)
             .label(lang.images())
             .on_toggle_maybe(images_supported.then_some(Message::EditorImages))
             .size(15.0)
-            .style(theme::checkbox_style)
+            .text_size(13)
+            .style(theme::checkbox_style),
+        text(if images_supported {
+            lang.images_hint()
+        } else {
+            lang.images_unsupported()
+        })
+        .size(11.5)
+        .color(theme::MUTED)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
     ]
-    .spacing(10)
-    .align_y(Alignment::Center);
+    .spacing(8);
     if images_supported {
         let gpu_label = lang.vision_gpu();
         let selected = if profile.vision_gpu {
@@ -598,10 +614,9 @@ fn model_section(app: &App) -> Element<'_, Message> {
         } else {
             lang.vision_cpu()
         };
-        image_controls = image_controls
-            .push(Space::new().width(Length::Fill))
-            .push(text(lang.vision_device()).size(12).color(theme::MUTED))
-            .push(
+        image_controls = image_controls.push(
+            row![
+                text(lang.vision_device()).size(12).color(theme::LABEL),
                 pick_list(
                     [gpu_label, lang.vision_cpu()],
                     Some(selected),
@@ -609,20 +624,19 @@ fn model_section(app: &App) -> Element<'_, Message> {
                 )
                 .text_size(12.5)
                 .padding([6, 8])
-                .width(Length::Fixed(80.0))
+                .width(Length::Fixed(100.0))
                 .style(theme::pick)
                 .menu_style(theme::pick_menu),
-            );
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        );
     }
-    content = content.push(image_controls).push(
-        text(if images_supported {
-            lang.images_hint()
-        } else {
-            lang.images_unsupported()
-        })
-        .size(10.5)
-        .color(theme::SOFT)
-        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+    content = content.push(
+        container(image_controls)
+            .padding([12, 14])
+            .width(Length::Fill)
+            .style(theme::readout),
     );
 
     content.into()

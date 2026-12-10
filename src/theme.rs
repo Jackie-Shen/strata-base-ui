@@ -56,9 +56,9 @@ fn linear(angle: f32, stops: &[(f32, Color)]) -> Background {
 
 pub fn card_shadow() -> Shadow {
     Shadow {
-        color: Color::from_rgba(0.0, 0.0, 0.0, 0.26),
-        offset: Vector::new(0.0, 4.0),
-        blur_radius: 12.0,
+        color: Color::from_rgba(0.0, 0.0, 0.0, 0.18),
+        offset: Vector::new(0.0, 2.0),
+        blur_radius: 8.0,
     }
 }
 
