@@ -591,10 +591,16 @@ fn model_section(app: &App) -> Element<'_, Message> {
         );
     }
 
-    let images_supported = app
-        .selected_catalog_size()
-        .map(|size| size.images)
-        .unwrap_or(true);
+    let catalog_size = app.selected_catalog_size();
+    let images_supported = catalog_size.map(|size| size.images).unwrap_or(true);
+    // Hy4-Flash、Inkling-2-Mini、Ling-3.2-Air 的图片编码是随模型下发的 `.strata`
+    // 视觉分片，由引擎自行调度，没有 mmproj 那种 GPU/CPU 设备选项。
+    let device_optional = !catalog_size.is_some_and(|size| {
+        matches!(
+            size.family.as_str(),
+            "hy4-flash" | "inkling-2-mini" | "ling-3.2-air"
+        )
+    });
     let mut image_controls = column![
         checkbox(profile.images && images_supported)
             .label(lang.images())
@@ -612,7 +618,7 @@ fn model_section(app: &App) -> Element<'_, Message> {
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
     ]
     .spacing(8);
-    if images_supported {
+    if images_supported && device_optional {
         let gpu_label = lang.vision_gpu();
         let selected = if profile.vision_gpu {
             gpu_label

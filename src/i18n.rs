@@ -226,7 +226,7 @@ strings! {
     draft_required_toast: "所选预测草稿尚未下载，请先点击「下载」" / "The selected drafter is not downloaded yet. Download it first.",
     download_title_draft: "下载预测草稿" / "Download drafter",
     images: "图片输入" / "Image input",
-    images_hint: "开启后，下载模型时会同时获取图片编码器（mmproj，约 0.9 GB）；关闭时只下载文本部分。已安装的模型保存后按此开关启动。" / "When on, downloading includes the image encoder (mmproj, about 0.9 GB); when off, only text files are fetched. Installed models follow this switch after saving.",
+    images_hint: "开启后，下载模型时会同时获取图片编码文件（各模型文件名不同，约 0.6–1 GB）；关闭时只下载文本部分。已安装的模型保存后按此开关启动。" / "When on, downloading includes the image encoder file (its name differs per model, about 0.6–1 GB); when off, only text files are fetched. Installed models follow this switch after saving.",
     images_unsupported: "该量化不支持图片输入。" / "This quantization does not support image input.",
     images_encoder: "图片编码器（mmproj）" / "Image encoder (mmproj)",
     vision_device: "图片编码器设备" / "Image reader device",
