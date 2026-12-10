@@ -316,12 +316,13 @@ fn vertical<'a>() -> Element<'a, Message> {
 fn throughput_card(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
     let ready = app.phase == ServicePhase::Ready && app.telemetry_fresh();
+    let throughput = &app.metrics.throughput;
+    let has_samples = ready && !throughput.samples.is_empty();
 
     let chart = canvas(ThroughputChart {
-        decode: &app.metrics.decode,
-        prefill: &app.metrics.prefill,
+        samples: &throughput.samples,
         revision: app.chart_revision,
-        live: ready,
+        available: has_samples,
         decode_label: lang.decode_label(),
         prefill_label: lang.prefill_label(),
     })
@@ -333,7 +334,7 @@ fn throughput_card(app: &App) -> Element<'_, Message> {
     }));
 
     // 没有有效样本时给出原因，而不是一张空网格。
-    let chart: Element<'_, Message> = if ready {
+    let chart: Element<'_, Message> = if has_samples {
         chart.into()
     } else {
         stack![
@@ -365,17 +366,14 @@ fn throughput_card(app: &App) -> Element<'_, Message> {
         legend_item(
             theme::ACCENT,
             lang.decode_label(),
-            app.metrics.decode.back().map(|value| format!("{value:.1}")),
+            throughput.latest.decode.map(|value| format!("{value:.1}")),
             lang.tok_s(),
             ready
         ),
         legend_item(
             theme::BLUE,
             lang.prefill_label(),
-            app.metrics
-                .prefill
-                .back()
-                .map(|value| format!("{value:.0}")),
+            throughput.latest.prefill.map(|value| format!("{value:.0}")),
             lang.tok_s(),
             ready
         ),
@@ -384,12 +382,12 @@ fn throughput_card(app: &App) -> Element<'_, Message> {
     .align_y(Alignment::Center);
 
     let foot = row![
-        text(lang.last_60())
+        text(lang.throughput_samples())
             .size(10.0)
             .font(crate::fonts::mono())
             .color(theme::SOFT),
         Space::new().width(Length::Fill),
-        text(lang.now())
+        text(lang.latest_sample())
             .size(10.0)
             .font(crate::fonts::mono())
             .color(theme::SOFT),

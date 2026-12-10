@@ -2504,7 +2504,9 @@ impl App {
                                 LogLevel::Info,
                                 format!(
                                     "telemetry sample · decode {:?} · ram {:.1}/{:.1} GB · requests {}",
-                                    telemetry.decode,
+                                    telemetry.live_throughput.decode.or_else(|| {
+                                        telemetry.completed_throughput.as_ref()?.speed.decode
+                                    }),
                                     telemetry.ram_used_gb,
                                     telemetry.ram_total_gb,
                                     telemetry.requests
@@ -3844,9 +3846,15 @@ impl App {
         self.chart_revision = self.chart_revision.wrapping_add(1);
         let overview_visible = self.window_visible && self.page == Page::Overview;
         if !overview_visible || !self.telemetry_fresh() || !telemetry.loaded {
-            self.metrics.decode.clear();
-            self.metrics.prefill.clear();
             self.metrics.pcie_history.clear();
+        }
+        if telemetry.loaded {
+            self.metrics.throughput.observe(
+                telemetry.live_throughput,
+                telemetry.completed_throughput.as_ref(),
+            );
+        } else {
+            self.metrics.throughput = ThroughputHistory::default();
         }
         self.last_telemetry_sample = Some(Instant::now());
         self.uptime_secs = telemetry.uptime_s;
@@ -3869,20 +3877,8 @@ impl App {
         self.metrics.output_tokens = telemetry.output_tokens;
         self.metrics.cached_tokens = telemetry.cached_tokens;
         self.metrics.has_session_stats = telemetry.has_session_stats;
-        if overview_visible && telemetry.loaded {
-            if let Some(decode) = telemetry.decode {
-                push_sample(&mut self.metrics.decode, decode);
-            } else {
-                self.metrics.decode.clear();
-            }
-            if let Some(prefill) = telemetry.prefill {
-                push_sample(&mut self.metrics.prefill, prefill);
-            } else {
-                self.metrics.prefill.clear();
-            }
-            if telemetry.pcie_lanes > 0 {
-                push_sample(&mut self.metrics.pcie_history, telemetry.pcie_mbps);
-            }
+        if overview_visible && telemetry.loaded && telemetry.pcie_lanes > 0 {
+            push_capped(&mut self.metrics.pcie_history, telemetry.pcie_mbps);
         }
     }
 
@@ -4238,13 +4234,6 @@ async fn run_installer_jsonl(
 fn poll_due(last_poll: Option<Instant>, seconds: u64) -> bool {
     let period = Duration::from_secs(seconds) - Duration::from_millis(50);
     last_poll.is_none_or(|last| last.elapsed() >= period)
-}
-
-fn push_sample(queue: &mut std::collections::VecDeque<f32>, value: f32) {
-    if queue.len() >= 60 {
-        queue.pop_front();
-    }
-    queue.push_back(value);
 }
 
 /// 引擎组件的下载行：`Downloading the engine for X 0.1.2 (237 MB)`；返回总字节数。

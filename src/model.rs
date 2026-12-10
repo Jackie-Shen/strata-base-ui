@@ -307,10 +307,66 @@ pub fn format_context(k: u32) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ThroughputSample {
+    pub decode: Option<f32>,
+    pub prefill: Option<f32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CompletedThroughput {
+    pub time: Option<f64>,
+    pub count: u64,
+    pub speed: ThroughputSample,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ThroughputHistory {
+    pub samples: VecDeque<ThroughputSample>,
+    pub latest: ThroughputSample,
+    live_since_completion: ThroughputSample,
+    last_completion: Option<(Option<f64>, u64)>,
+}
+
+impl ThroughputHistory {
+    pub fn observe(&mut self, live: ThroughputSample, completed: Option<&CompletedThroughput>) {
+        let mut sample = live;
+        if let Some(completed) = completed {
+            let key = Some((
+                completed.time,
+                completed.time.map_or(completed.count, |_| 0),
+            ));
+            if self.last_completion != key {
+                self.last_completion = key;
+                // A request can finish between polls. Use its final rates only for
+                // phases whose live speed we didn't capture.
+                if self.live_since_completion.decode.is_none() {
+                    sample.decode = sample.decode.or(completed.speed.decode);
+                }
+                if self.live_since_completion.prefill.is_none() {
+                    sample.prefill = sample.prefill.or(completed.speed.prefill);
+                }
+                self.live_since_completion = ThroughputSample::default();
+            }
+        }
+        self.live_since_completion.decode = live.decode.or(self.live_since_completion.decode);
+        self.live_since_completion.prefill = live.prefill.or(self.live_since_completion.prefill);
+        self.push(sample);
+    }
+
+    fn push(&mut self, sample: ThroughputSample) {
+        if sample.decode.is_none() && sample.prefill.is_none() {
+            return;
+        }
+        self.latest.decode = sample.decode.or(self.latest.decode);
+        self.latest.prefill = sample.prefill.or(self.latest.prefill);
+        push_capped(&mut self.samples, sample);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Metrics {
-    pub decode: VecDeque<f32>,
-    pub prefill: VecDeque<f32>,
+    pub throughput: ThroughputHistory,
     pub pcie_history: VecDeque<f32>,
     pub ram_used: f32,
     pub ram_total: f32,
@@ -330,20 +386,20 @@ pub struct Metrics {
 
 impl Default for Metrics {
     fn default() -> Self {
-        let mut decode = VecDeque::new();
-        let mut prefill = VecDeque::new();
+        let mut throughput = ThroughputHistory::default();
         let mut pcie_history = VecDeque::new();
 
         for i in 0..60 {
             let t = i as f32;
-            decode.push_back(38.0 + (t * 0.31).sin() * 5.5 + (t * 0.11).cos() * 2.4);
-            prefill.push_back(1180.0 + (t * 0.23).cos() * 180.0 + (t * 0.07).sin() * 90.0);
+            throughput.push(ThroughputSample {
+                decode: Some(38.0 + (t * 0.31).sin() * 5.5 + (t * 0.11).cos() * 2.4),
+                prefill: Some(1180.0 + (t * 0.23).cos() * 180.0 + (t * 0.07).sin() * 90.0),
+            });
             pcie_history.push_back(2.6 + (t * 0.4).sin() * 0.7);
         }
 
         Self {
-            decode,
-            prefill,
+            throughput,
             pcie_history,
             ram_used: 18.2,
             ram_total: 32.0,
@@ -366,8 +422,7 @@ impl Default for Metrics {
 impl Metrics {
     pub fn blank() -> Self {
         Self {
-            decode: VecDeque::new(),
-            prefill: VecDeque::new(),
+            throughput: ThroughputHistory::default(),
             pcie_history: VecDeque::new(),
             ram_used: 0.0,
             ram_total: 0.0,
@@ -404,8 +459,10 @@ impl Metrics {
         let prefill = 1240.0 + (t * 0.09).cos() * 210.0 + (t * 0.29).sin() * 70.0;
         let pcie = 2.8 + (t * 0.17).sin() * 0.6;
 
-        push_capped(&mut self.decode, decode);
-        push_capped(&mut self.prefill, prefill);
+        self.throughput.push(ThroughputSample {
+            decode: Some(decode),
+            prefill: Some(prefill),
+        });
         push_capped(&mut self.pcie_history, pcie);
 
         self.pcie_mbps = pcie;
@@ -429,11 +486,67 @@ impl Metrics {
     }
 }
 
-fn push_capped(queue: &mut VecDeque<f32>, value: f32) {
+pub(crate) fn push_capped<T>(queue: &mut VecDeque<T>, value: T) {
     if queue.len() >= 60 {
         queue.pop_front();
     }
     queue.push_back(value);
+}
+
+#[cfg(test)]
+mod throughput_tests {
+    use super::*;
+
+    #[test]
+    fn throughput_keeps_phase_gaps_and_freezes_after_live_output() {
+        let mut history = ThroughputHistory::default();
+        let idle = ThroughputSample::default();
+        history.observe(
+            ThroughputSample {
+                prefill: Some(1200.0),
+                ..idle
+            },
+            None,
+        );
+        history.observe(
+            ThroughputSample {
+                decode: Some(40.0),
+                ..idle
+            },
+            None,
+        );
+        let completed = CompletedThroughput {
+            time: Some(100.0),
+            count: 1,
+            speed: ThroughputSample {
+                decode: Some(38.0),
+                prefill: Some(1100.0),
+            },
+        };
+        for _ in 0..65 {
+            history.observe(idle, Some(&completed));
+        }
+        assert_eq!(history.samples.len(), 2);
+        assert_eq!(history.samples[0].decode, None);
+        assert_eq!(history.samples[1].prefill, None);
+        assert_eq!(history.latest.decode, Some(40.0));
+        assert_eq!(history.latest.prefill, Some(1200.0));
+
+        // A request completed between polls is shown once and can resume the chart.
+        let next = CompletedThroughput {
+            time: Some(200.0),
+            count: 2,
+            speed: ThroughputSample {
+                decode: Some(45.0),
+                prefill: None,
+            },
+        };
+        history.observe(idle, Some(&next));
+        history.observe(idle, Some(&next));
+        assert_eq!(history.samples.len(), 3);
+        assert_eq!(history.latest.decode, Some(45.0));
+        assert_eq!(history.latest.prefill, Some(1200.0));
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

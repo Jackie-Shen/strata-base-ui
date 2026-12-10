@@ -7,18 +7,74 @@ use iced::widget::canvas::{
 };
 use iced::{Color, Point, Rectangle, Renderer, Theme};
 
-use crate::theme;
+use crate::{model::ThroughputSample, theme};
 
 const GRID: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.05);
 const BASELINE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.10);
 
 pub struct ThroughputChart<'a> {
-    pub decode: &'a VecDeque<f32>,
-    pub prefill: &'a VecDeque<f32>,
+    pub samples: &'a VecDeque<ThroughputSample>,
     pub revision: u64,
-    pub live: bool,
+    pub available: bool,
     pub decode_label: &'static str,
     pub prefill_label: &'static str,
+}
+
+struct ThroughputPlot {
+    area: Rectangle,
+    step: f32,
+    count: usize,
+}
+
+impl ThroughputPlot {
+    fn new(bounds: Rectangle, count: usize) -> Self {
+        let area = Rectangle {
+            x: 6.0,
+            y: 8.0,
+            width: (bounds.width - 12.0).max(1.0),
+            height: (bounds.height - 16.0).max(1.0),
+        };
+        Self {
+            area,
+            step: area.width / (count.max(2) - 1) as f32,
+            count,
+        }
+    }
+
+    fn x(&self, index: usize) -> f32 {
+        self.area.x
+            + if self.count == 1 {
+                self.area.width
+            } else {
+                index as f32 * self.step
+            }
+    }
+
+    fn sample_at(&self, x: f32) -> usize {
+        ((x - self.area.x) / self.step)
+            .round()
+            .clamp(0.0, self.count.saturating_sub(1) as f32) as usize
+    }
+
+    fn points(
+        &self,
+        samples: &VecDeque<ThroughputSample>,
+        value: impl Fn(&ThroughputSample) -> Option<f32>,
+    ) -> Vec<Option<Point>> {
+        let top = samples.iter().filter_map(&value).fold(0.001_f32, f32::max);
+        samples
+            .iter()
+            .enumerate()
+            .map(|(index, sample)| {
+                value(sample).map(|rate| {
+                    Point::new(
+                        self.x(index),
+                        self.area.y + (1.0 - rate / top) * self.area.height,
+                    )
+                })
+            })
+            .collect()
+    }
 }
 
 #[derive(Default)]
@@ -55,15 +111,8 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart<'
         bounds: Rectangle,
         cursor: iced::mouse::Cursor,
     ) -> Option<Action<crate::app::Message>> {
-        let count = self.decode.len().max(self.prefill.len());
-        let next = if self.live && count > 0 {
-            cursor.position_in(bounds).map(|point| {
-                let ratio = (point.x / bounds.width.max(1.0)).clamp(0.0, 1.0);
-                (ratio * (count - 1) as f32).round() as usize
-            })
-        } else {
-            None
-        };
+        let plot = ThroughputPlot::new(bounds, self.samples.len());
+        let next = self.hovered_sample(bounds, &plot, cursor);
 
         if state.hovered != next {
             state.hovered = next;
@@ -79,59 +128,38 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart<'
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
-        _cursor: iced::mouse::Cursor,
+        cursor: iced::mouse::Cursor,
     ) -> Vec<Geometry<Renderer>> {
-        let pad_x = 2.0;
-        let pad_y = 8.0;
-        let width = (bounds.width - pad_x * 2.0).max(1.0);
-        let height = (bounds.height - pad_y * 2.0).max(1.0);
+        let plot = ThroughputPlot::new(bounds, self.samples.len());
+        let area = plot.area;
+        let decode_points = || plot.points(self.samples, |sample| sample.decode);
+        let prefill_points = || plot.points(self.samples, |sample| sample.prefill);
 
-        let background = state.geometry(renderer, bounds, self.revision, self.live, |frame| {
+        let background = state.geometry(renderer, bounds, self.revision, self.available, |frame| {
             for i in 0..=4 {
-                let y = bounds.height * i as f32 / 4.0;
+                let y = area.y + area.height * i as f32 / 4.0;
                 frame.stroke(
-                    &Path::line(Point::new(0.0, y), Point::new(bounds.width, y)),
+                    &Path::line(Point::new(area.x, y), Point::new(area.x + area.width, y)),
                     Stroke::default()
                         .with_color(if i == 4 { BASELINE } else { GRID })
                         .with_width(1.0),
                 );
             }
-            if self.live {
-                draw_series(
-                    frame,
-                    self.decode,
-                    width,
-                    height,
-                    pad_x,
-                    pad_y,
-                    theme::ACCENT,
-                );
-                draw_series(
-                    frame,
-                    self.prefill,
-                    width,
-                    height,
-                    pad_x,
-                    pad_y,
-                    theme::BLUE,
-                );
+            if self.available {
+                draw_throughput(frame, &decode_points(), area, theme::ACCENT);
+                draw_throughput(frame, &prefill_points(), area, theme::BLUE);
             }
         });
 
-        if let Some(index) = state.hovered
-            && self.live
-        {
+        if let Some(index) = self.hovered_sample(bounds, &plot, cursor) {
             let mut frame = Frame::new(renderer, bounds.size());
-            let decode_point = sample_point(self.decode, index, width, height, pad_x, pad_y);
-            let prefill_point = sample_point(self.prefill, index, width, height, pad_x, pad_y);
-            let cursor_x = decode_point
-                .or(prefill_point)
-                .map(|point| point.x)
-                .unwrap_or(pad_x);
+            let decode_point = decode_points()[index];
+            let prefill_point = prefill_points()[index];
+            let cursor_x = plot.x(index);
             frame.stroke(
                 &Path::line(
-                    Point::new(cursor_x, pad_y),
-                    Point::new(cursor_x, pad_y + height),
+                    Point::new(cursor_x, area.y),
+                    Point::new(cursor_x, area.y + area.height),
                 ),
                 Stroke::default()
                     .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.28))
@@ -144,9 +172,8 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart<'
                 }
             }
 
-            let decode = self.decode.get(index).copied();
-            let prefill = self.prefill.get(index).copied();
-            let label = match (decode, prefill) {
+            let sample = self.samples[index];
+            let label = match (sample.decode, sample.prefill) {
                 (Some(decode), Some(prefill)) => format!(
                     "{} {decode:.1} · {} {prefill:.0} tok/s",
                     self.decode_label, self.prefill_label
@@ -168,10 +195,27 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart<'
         _bounds: Rectangle,
         _cursor: iced::mouse::Cursor,
     ) -> iced::mouse::Interaction {
-        if self.live {
+        if self.available {
             iced::mouse::Interaction::Crosshair
         } else {
             iced::mouse::Interaction::default()
+        }
+    }
+}
+
+impl ThroughputChart<'_> {
+    fn hovered_sample(
+        &self,
+        bounds: Rectangle,
+        plot: &ThroughputPlot,
+        cursor: iced::mouse::Cursor,
+    ) -> Option<usize> {
+        if self.available {
+            cursor
+                .position_in(bounds)
+                .map(|point| plot.sample_at(point.x))
+        } else {
+            None
         }
     }
 }
@@ -223,23 +267,23 @@ fn draw_tooltip(frame: &mut Frame<Renderer>, label: &str, cursor_x: f32, bounds_
     });
 }
 
-fn sample_point(
-    values: &VecDeque<f32>,
-    index: usize,
-    width: f32,
-    height: f32,
-    pad_x: f32,
-    pad_y: f32,
-) -> Option<Point> {
-    let value = *values.get(index)?;
-    let max = values.iter().copied().fold(f32::MIN, f32::max).max(0.001);
-    let min = values.iter().copied().fold(f32::MAX, f32::min);
-    let span = (max - min).max(0.001);
-    let step = width / (values.len().max(2) - 1) as f32;
-    Some(Point::new(
-        pad_x + index as f32 * step,
-        pad_y + (1.0 - (value - min) / span) * height,
-    ))
+fn draw_throughput(
+    frame: &mut Frame<Renderer>,
+    points: &[Option<Point>],
+    area: Rectangle,
+    color: Color,
+) {
+    for segment in points
+        .split(Option::is_none)
+        .filter(|segment| !segment.is_empty())
+    {
+        let segment: Vec<Point> = segment.iter().copied().flatten().collect();
+        if segment.len() == 1 {
+            frame.fill(&Path::circle(segment[0], 2.5), color);
+        } else {
+            draw_line(frame, &segment, area.y, area.y + area.height, color);
+        }
+    }
 }
 
 fn draw_series(
@@ -268,11 +312,18 @@ fn draw_series(
         })
         .collect();
 
+    draw_line(frame, &points, pad_y, pad_y + height, color);
+    if let Some(last) = points.last() {
+        frame.fill(&Path::circle(*last, 5.0), Color { a: 0.22, ..color });
+        frame.fill(&Path::circle(*last, 2.5), color);
+    }
+}
+
+fn draw_line(frame: &mut Frame<Renderer>, points: &[Point], top: f32, baseline: f32, color: Color) {
     if points.len() > 1 {
-        let baseline = pad_y + height;
         let area = Path::new(|builder| {
             builder.move_to(Point::new(points[0].x, baseline));
-            for point in &points {
+            for point in points {
                 builder.line_to(*point);
             }
             builder.line_to(Point::new(points[points.len() - 1].x, baseline));
@@ -281,7 +332,7 @@ fn draw_series(
         // 面积自上而下淡出：只提示趋势，不抢线条的读数。
         frame.fill(
             &area,
-            gradient::Linear::new(Point::new(0.0, pad_y), Point::new(0.0, baseline))
+            gradient::Linear::new(Point::new(0.0, top), Point::new(0.0, baseline))
                 .add_stop(0.0, Color { a: 0.24, ..color })
                 .add_stop(1.0, Color { a: 0.0, ..color }),
         );
@@ -305,10 +356,6 @@ fn draw_series(
             .with_line_cap(LineCap::Round)
             .with_line_join(LineJoin::Round),
     );
-    if let Some(last) = points.last() {
-        frame.fill(&Path::circle(*last, 5.0), Color { a: 0.22, ..color });
-        frame.fill(&Path::circle(*last, 2.5), color);
-    }
 }
 
 /// 不定进度条：一条固定宽度的亮色段从左到右循环滑过轨道（跑马灯），
@@ -387,5 +434,47 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for SparkChart<'_> {
                 );
             }),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn throughput_lines_and_hover_share_sample_positions() {
+        let samples = VecDeque::from([
+            ThroughputSample {
+                decode: None,
+                prefill: Some(1200.0),
+            },
+            ThroughputSample {
+                decode: Some(40.0),
+                prefill: Some(1500.0),
+            },
+            ThroughputSample {
+                decode: Some(55.0),
+                prefill: None,
+            },
+        ]);
+
+        for width in [140.0, 600.0] {
+            let plot = ThroughputPlot::new(
+                Rectangle {
+                    width,
+                    height: 140.0,
+                    ..Rectangle::default()
+                },
+                samples.len(),
+            );
+            let decode = plot.points(&samples, |sample| sample.decode);
+            let prefill = plot.points(&samples, |sample| sample.prefill);
+            let x = plot.x(1);
+            assert_eq!(plot.sample_at(x), 1);
+            assert_eq!(decode[1].unwrap().x, x);
+            assert_eq!(prefill[1].unwrap().x, x);
+            assert!(decode[0].is_none());
+            assert!(prefill[2].is_none());
+        }
     }
 }

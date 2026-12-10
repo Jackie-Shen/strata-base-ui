@@ -4,6 +4,8 @@ use std::{sync::OnceLock, time::Duration};
 
 use serde_json::Value;
 
+use crate::model::{CompletedThroughput, ThroughputSample};
+
 #[derive(Debug, Clone, Default)]
 pub struct Telemetry {
     pub model: String,
@@ -11,8 +13,8 @@ pub struct Telemetry {
     pub loaded: bool,
     pub context: u32,
     pub uptime_s: u64,
-    pub decode: Option<f32>,
-    pub prefill: Option<f32>,
+    pub live_throughput: ThroughputSample,
+    pub completed_throughput: Option<CompletedThroughput>,
     pub ram_used_gb: f32,
     pub ram_total_gb: f32,
     pub vram_used_gb: f32,
@@ -99,33 +101,6 @@ fn parse(value: &Value) -> Telemetry {
         0
     };
 
-    let live_tok = value
-        .pointer("/live/tok_s")
-        .or_else(|| value.pointer("/live/tok_s_mean"))
-        .and_then(Value::as_f64);
-    let live_prefill = value
-        .pointer("/live/prefill_tok_s_mean")
-        .and_then(Value::as_f64);
-    let latest = value
-        .get("requests")
-        .and_then(Value::as_array)
-        .and_then(|items| items.first());
-
-    // 与官方 Monitor / 聊天底栏同口径：生成中取 /live/tok_s，空闲时取该请求的
-    // decode_tok_s（engine_generated / decode_ms），而不是用返回给客户端的 output_tokens 推算。
-    out.decode = live_tok
-        .map(|value| value as f32)
-        .or_else(|| latest.and_then(request_decode_tok_s));
-    // Prefill 只统计真正读取的 token：官方用 prompt_tokens - reused（引擎明确给出 prompt_read 时用 prompt_read），
-    // 缓存命中部分不算进速度。
-    out.prefill = live_prefill
-        .map(|value| value as f32)
-        .or_else(|| latest.and_then(request_prefill_tok_s));
-    if out.activity == "unloaded" {
-        out.decode = None;
-        out.prefill = None;
-    }
-
     out.requests = value
         .pointer("/totals/requests")
         .and_then(Value::as_u64)
@@ -145,6 +120,35 @@ fn parse(value: &Value) -> Telemetry {
     out.has_session_stats = ["requests", "prompt_tokens", "output_tokens", "reused"]
         .iter()
         .all(|key| value["totals"][key].as_u64().is_some());
+
+    // 官方历史曲线只在实际生成或预填充的阶段采对应的速度。
+    let live_rate = |key: &str| value["live"][key].as_f64().map(|rate| rate as f32);
+    match out.activity.as_str() {
+        "generating" | "thinking" => {
+            out.live_throughput.decode =
+                positive_rate(live_rate("tok_s").or_else(|| live_rate("tok_s_mean")));
+        }
+        "reading" => {
+            out.live_throughput.prefill = positive_rate(live_rate("prefill_tok_s_mean"));
+        }
+        _ => {}
+    }
+    if out.loaded
+        && let Some(latest) = value["requests"].as_array().and_then(|items| {
+            items
+                .iter()
+                .find(|item| item["error"].is_null() || item["error"].as_bool() == Some(false))
+        })
+    {
+        out.completed_throughput = Some(CompletedThroughput {
+            time: latest["time"].as_f64(),
+            count: out.requests,
+            speed: ThroughputSample {
+                decode: positive_rate(request_decode_tok_s(latest)),
+                prefill: positive_rate(request_prefill_tok_s(latest)),
+            },
+        });
+    }
 
     out.ram_used_gb = gib(value.pointer("/hardware/ram_used").and_then(Value::as_f64));
     out.ram_total_gb = gib(value.pointer("/hardware/ram_total").and_then(Value::as_f64));
@@ -182,6 +186,10 @@ fn parse(value: &Value) -> Telemetry {
     out.pcie_mbps = (rx + tx) as f32;
 
     out
+}
+
+fn positive_rate(rate: Option<f32>) -> Option<f32> {
+    rate.filter(|rate| rate.is_finite() && *rate > 0.0)
 }
 
 /// 官方口径的生成速度：优先用引擎给出的 `decode_tok_s`（明确定义为
@@ -242,8 +250,9 @@ mod tests {
         let t = parse(&value);
         assert_eq!(t.model, "m");
         assert_eq!(t.uptime_s, 60);
-        assert_eq!(t.decode, Some(50.0));
-        assert_eq!(t.prefill, Some(2000.0));
+        let speed = t.completed_throughput.unwrap().speed;
+        assert_eq!(speed.decode, Some(50.0));
+        assert_eq!(speed.prefill, Some(2000.0));
         assert_eq!(t.requests, 3);
         assert_eq!(t.cached_tokens, 1000);
         assert_eq!(t.ram_total_gb, 16.0);
@@ -265,17 +274,40 @@ mod tests {
     fn idle_speed_matches_official_metrics() {
         let value = serde_json::json!({
             "engine": {"model": "m"},
-            "live": {"state": "idle", "tok_s": null, "prefill_tok_s_mean": null},
+            "live": {"state": "idle", "tok_s": 20.0, "prefill_tok_s_mean": 400.0},
             "requests": [{
                 "prompt_tokens": 1000, "reused": 600, "prompt_read": 400, "prompt_ms": 200.0,
                 "output_tokens": 50, "engine_generated": 100, "decode_ms": 1000.0, "decode_tok_s": 100.0
             }]
         });
         let t = parse(&value);
+        assert!(t.live_throughput.decode.is_none());
+        assert!(t.live_throughput.prefill.is_none());
+        let speed = t.completed_throughput.unwrap().speed;
         // 生成速度用 decode_tok_s（engine_generated / decode_ms），不是输出 token 数。
-        assert_eq!(t.decode, Some(100.0));
+        assert_eq!(speed.decode, Some(100.0));
         // 预填充只计算真正读取的 token：prompt_read / prompt_ms。
-        assert_eq!(t.prefill, Some(2000.0));
+        assert_eq!(speed.prefill, Some(2000.0));
+    }
+
+    #[test]
+    fn samples_only_the_active_phase_with_positive_throughput() {
+        let mut value = serde_json::json!({
+            "engine": {"model": "m"},
+            "live": {"state": "reading", "tok_s": 50.0, "prefill_tok_s_mean": 1200.0}
+        });
+        let reading = parse(&value).live_throughput;
+        assert_eq!(reading.decode, None);
+        assert_eq!(reading.prefill, Some(1200.0));
+
+        value["live"]["state"] = serde_json::json!("generating");
+        let generating = parse(&value).live_throughput;
+        assert_eq!(generating.decode, Some(50.0));
+        assert_eq!(generating.prefill, None);
+
+        value["live"]["tok_s"] = serde_json::json!(0.0);
+        value["live"]["tok_s_mean"] = serde_json::json!(49.0);
+        assert_eq!(parse(&value).live_throughput.decode, None);
     }
 
     #[test]
@@ -289,8 +321,9 @@ mod tests {
             }]
         });
         let t = parse(&value);
-        assert_eq!(t.decode, Some(80.0));
-        assert_eq!(t.prefill, Some(2000.0));
+        let speed = t.completed_throughput.unwrap().speed;
+        assert_eq!(speed.decode, Some(80.0));
+        assert_eq!(speed.prefill, Some(2000.0));
     }
 
     #[test]
@@ -303,7 +336,10 @@ mod tests {
                 "output_tokens": 50, "engine_generated": 50, "decode_ms": 1000.0, "decode_tok_s": null
             }]
         });
-        assert_eq!(parse(&value).decode, None);
+        assert_eq!(
+            parse(&value).completed_throughput.unwrap().speed.decode,
+            None
+        );
     }
 
     #[test]
