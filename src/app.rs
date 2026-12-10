@@ -117,6 +117,8 @@ pub enum Message {
     CancelDownload,
     DownloadProgress(u64, DownloadEvent),
     CheckUpdates,
+    CheckEngineUpdate(String),
+    EngineUpdateChecked(String, Result<serde_json::Value, String>),
     InstallUpdate,
     UpdateChecked(Result<serde_json::Value, String>),
     VerifyEngine(String),
@@ -1871,7 +1873,7 @@ impl App {
                         self.external_model.clear();
                     }
                     let mut tasks = vec![self.load_remote(), self.probe_external()];
-                    if self.settings.auto_update {
+                    if self.settings.auto_update && !self.checking_updates {
                         self.log(LogLevel::Info, "auto update check enabled");
                         self.auto_check = true;
                         tasks.push(self.update(Message::CheckUpdates));
@@ -2830,7 +2832,47 @@ impl App {
             Message::BeginDownload => self.start_download(),
             Message::CancelDownload => self.cancel_download(),
             Message::DownloadProgress(seq, event) => self.apply_download_event(seq, event),
-            Message::CheckUpdates => {
+            Message::EngineUpdateChecked(component, result) => {
+                self.checking_updates = false;
+                match result {
+                    Ok(info) => {
+                        let entry = if component == "strata-engine" {
+                            info.get("engine")
+                        } else {
+                            info["shape_engines"].as_array().and_then(|items| {
+                                items.iter().find(|item| {
+                                    item["component"].as_str() == Some(component.as_str())
+                                })
+                            })
+                        };
+                        let message = match entry {
+                            Some(item) if item["status"] == "current" => {
+                                format!("{component}：已是最新")
+                            }
+                            Some(item) => {
+                                let version = item
+                                    .pointer("/offered/version")
+                                    .or_else(|| item.get("offered"))
+                                    .and_then(serde_json::Value::as_str);
+                                match version {
+                                    Some(version) => format!("{component}：更新源提供 v{version}"),
+                                    None => format!("{component}：未找到可用版本"),
+                                }
+                            }
+                            None => format!("{component}：更新源未返回此引擎"),
+                        };
+                        self.apply_update_info(&info);
+                        self.toast(message);
+                    }
+                    Err(error) => self.toast(format!("{component} 检查更新失败：{error}")),
+                }
+                Task::none()
+            }
+            Message::CheckUpdates | Message::CheckEngineUpdate(_) => {
+                let component = match message {
+                    Message::CheckEngineUpdate(component) => Some(component),
+                    _ => None,
+                };
                 if self.checking_updates {
                     return Task::none();
                 }
@@ -2847,7 +2889,10 @@ impl App {
                             .await
                             .map_err(|error| error.message)
                     },
-                    Message::UpdateChecked,
+                    move |result| match &component {
+                        Some(component) => Message::EngineUpdateChecked(component.clone(), result),
+                        None => Message::UpdateChecked(result),
+                    },
                 )
             }
             Message::InstallUpdate => {

@@ -111,7 +111,7 @@ fn family_card<'a>(app: &App, family: &'a EngineFamily) -> Element<'a, Message> 
         if version_index > 0 {
             rows = rows.push(divider());
         }
-        rows = rows.push(version_row(app, family.shared, version));
+        rows = rows.push(version_row(app, family, version));
     }
 
     let foot = row![
@@ -150,7 +150,11 @@ fn family_card<'a>(app: &App, family: &'a EngineFamily) -> Element<'a, Message> 
         .into()
 }
 
-fn version_row<'a>(app: &App, shared: bool, version: &'a EngineVersion) -> Element<'a, Message> {
+fn version_row<'a>(
+    app: &App,
+    family: &EngineFamily,
+    version: &'a EngineVersion,
+) -> Element<'a, Message> {
     let lang = app.lang();
 
     let tone = match version.state {
@@ -193,16 +197,26 @@ fn version_row<'a>(app: &App, shared: bool, version: &'a EngineVersion) -> Eleme
         ]
         .spacing(6)
         .into(),
-        EngineState::Active => components::small_icon_maybe(
-            icons::SHIELD,
-            lang.verify_files(),
-            (!app.engine_busy).then(|| Message::VerifyEngine(version.raw.clone())),
-        ),
+        EngineState::Active => row![
+            components::small_icon_maybe(
+                icons::REFRESH,
+                lang.action_check_update(),
+                (!app.engine_busy && !app.checking_updates)
+                    .then(|| Message::CheckEngineUpdate(family.component.clone())),
+            ),
+            components::small_icon_maybe(
+                icons::SHIELD,
+                lang.verify_files(),
+                (!app.engine_busy).then(|| Message::VerifyEngine(version.raw.clone())),
+            ),
+        ]
+        .spacing(6)
+        .into(),
         EngineState::Retained => row![
             components::small_icon_maybe(
                 icons::RESTART,
                 lang.rollback_to(),
-                (!app.engine_busy).then(|| Message::UseEngine(version.raw.clone(), shared)),
+                (!app.engine_busy).then(|| Message::UseEngine(version.raw.clone(), family.shared)),
             ),
             components::small_icon_maybe(
                 icons::TRASH,
