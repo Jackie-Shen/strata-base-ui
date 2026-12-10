@@ -136,6 +136,38 @@ impl Drafting {
             Drafting::Off => "off",
         }
     }
+
+    /// 需要单独下载草稿的选择（Auto 由引擎决定，不在界面上强制下载）。
+    pub fn needs_drafter(self) -> bool {
+        matches!(self, Drafting::Mtp | Drafting::DFlash)
+    }
+}
+
+/// `strata drafting plan` 的结论：这次选择是否还缺预测草稿文件。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DraftPlan {
+    /// 选中的草稿方式确实会使用草稿，而文件还不在这台电脑上。
+    pub needed: bool,
+    /// 文件已就绪（或这次选择根本不需要单独的文件）。
+    pub ready: bool,
+    /// 引擎与显卡能运行所选草稿；false 时启动会退回无草稿。
+    pub serves: bool,
+    /// 需要的是 MTP 草稿层而不是 DFlash2 文件。
+    pub mtp_needed: bool,
+    pub gb: f64,
+    /// 引擎实际会用的草稿：dflash2 / mtp / off。
+    pub drafter: String,
+    /// 解析后的选择：auto / mtp / dflash2 / off。
+    pub choice: String,
+    pub text: String,
+    pub note: String,
+}
+
+impl DraftPlan {
+    /// 启动前必须先下载：选择会使用草稿、文件缺失，而且这台电脑能用它。
+    pub fn blocks_start(&self) -> bool {
+        self.needed && self.serves
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

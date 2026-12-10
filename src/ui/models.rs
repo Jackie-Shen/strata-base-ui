@@ -256,16 +256,21 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
     let profile = app.selected_profile();
     let running = app.service_profile == Some(app.selected) && app.phase.is_ready();
 
+    let draft_pending = app.draft_check_pending();
     let can_start = (app.phase.can_start() || app.phase.is_ready())
         && app.cli.is_some()
-        && app.selected_ready_to_start();
-    let can_download = app.cli.is_some() && app.download_target().is_some();
+        && app.selected_ready_to_start()
+        && !draft_pending;
+    let can_download =
+        app.cli.is_some() && (app.download_target().is_some() || app.draft_download_required());
     let action_label = if running {
         lang.action_pause()
     } else if can_start {
         lang.action_start()
     } else if can_download {
         lang.action_download()
+    } else if draft_pending {
+        lang.draft_checking()
     } else {
         lang.action_start()
     };
@@ -707,14 +712,95 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
         .menu_style(theme::pick_menu),
     );
 
-    column![
+    let mut section = column![
         components::section_title(lang.section_runtime()),
         row![context, parallel].spacing(10),
         row![alias, drafting].spacing(10),
-        text(lang.alias_hint()).size(10.5).color(theme::SOFT),
     ]
-    .spacing(8)
-    .into()
+    .spacing(8);
+    if let Some(status) = draft_status(app) {
+        section = section.push(status);
+    }
+    section
+        .push(text(lang.alias_hint()).size(10.5).color(theme::SOFT))
+        .into()
+}
+
+/// MTP / DFlash2 草稿的下载状态：缺文件时和「主模型未下载」一样提示并给出下载入口。
+fn draft_status<'a>(app: &'a App) -> Option<Element<'a, Message>> {
+    let lang = app.lang();
+    if !app.selected_profile().drafting.needs_drafter() {
+        return None;
+    }
+    if let Some(error) = app.draft_check_error() {
+        return Some(
+            text(lang.draft_check_failed().replace("{error}", error))
+                .size(11.0)
+                .color(theme::WARNING)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                .into(),
+        );
+    }
+    if app.draft_check_pending() {
+        return Some(
+            text(lang.draft_checking())
+                .size(11.0)
+                .color(theme::SOFT)
+                .into(),
+        );
+    }
+    let plan = app.selected_draft_plan()?;
+    if plan.blocks_start() {
+        let draft = if plan.mtp_needed || plan.drafter == "mtp" {
+            lang.drafting_mtp()
+        } else {
+            lang.drafting_dflash()
+        };
+        let label = lang.draft_download_needed().replace("{draft}", draft);
+        return Some(
+            container(
+                row![
+                    text(label)
+                        .size(11.5)
+                        .color(theme::WARNING)
+                        .width(Length::Fill)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                    small(lang.action_download(), Message::BeginDownload),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .style(|_| container::Style {
+                background: Some(iced::Background::Color(iced::Color::from_rgb8(
+                    0x2A, 0x23, 0x18,
+                ))),
+                border: iced::Border {
+                    color: iced::Color::from_rgb8(0x65, 0x52, 0x3A),
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                ..container::Style::default()
+            })
+            .padding(Padding::from([5.0, 8.0]))
+            .width(Length::Fill)
+            .into(),
+        );
+    }
+    if !plan.serves {
+        return Some(
+            text(lang.draft_unsupported())
+                .size(11.0)
+                .color(theme::WARNING)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                .into(),
+        );
+    }
+    plan.ready.then(|| {
+        text(lang.draft_ready())
+            .size(10.5)
+            .color(theme::ACCENT)
+            .into()
+    })
 }
 
 fn service_section(app: &App) -> Element<'_, Message> {

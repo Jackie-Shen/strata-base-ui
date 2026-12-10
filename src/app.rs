@@ -116,6 +116,7 @@ pub enum Message {
     BeginDownload,
     CancelDownload,
     DownloadProgress(u64, DownloadEvent),
+    DraftPlanLoaded(u64, Result<serde_json::Value, String>),
     CheckUpdates,
     CheckRuntimeUpdate,
     RuntimeUpdateChecked(Result<serde_json::Value, String>),
@@ -229,8 +230,22 @@ pub struct DownloadJob {
     pub progress: Option<TaskProgress>,
     pub detail: String,
     pub state: DownloadState,
+    /// 本次只下载预测草稿（模型本来已安装）。
+    pub draft_only: bool,
     /// 弹窗打开时间，用于无字节进度（例如引擎组件准备）时显示不定进度条。
     pub started: Instant,
+}
+
+/// 所选配置的预测草稿检查。key 与选中的配置/选择/运行配置一致时才可用，避免切换后显示旧结果。
+#[derive(Debug, Clone)]
+pub struct DraftCheck {
+    pub seq: u64,
+    pub profile_id: u64,
+    pub drafting: Drafting,
+    pub source_config: Option<String>,
+    pub loading: bool,
+    pub plan: Option<DraftPlan>,
+    pub error: Option<String>,
 }
 
 /// 后台安装器（`strata install --output jsonl` 与 `strata drafting fetch`）回报的事件。
@@ -372,6 +387,9 @@ pub struct App {
     stop_task: Option<u64>,
     engine_task: Option<u64>,
     downloads_in_flight: bool,
+    /// 当前选中配置的草稿文件检查（MTP / DFlash2）。
+    draft_check: Option<DraftCheck>,
+    draft_check_seq: u64,
 }
 
 /// 把一个已安装模型的元数据写入配置（不处理 CLI profile 名的唯一性）。
@@ -529,6 +547,8 @@ impl App {
             stop_task: None,
             engine_task: None,
             downloads_in_flight: false,
+            draft_check: None,
+            draft_check_seq: 0,
         };
 
         // 低完整性目录（常见于安全软件解压出的程序）无法注册托盘图标。
@@ -792,6 +812,69 @@ impl App {
         })
     }
 
+    /// 草稿检查的结果只有在配置/选择/运行配置都没变时才可信。
+    fn selected_draft_check(&self) -> Option<&DraftCheck> {
+        let profile = self.selected_profile();
+        let check = self.draft_check.as_ref()?;
+        (check.profile_id == profile.id
+            && check.drafting == profile.drafting
+            && check.source_config == profile.source_config)
+            .then_some(check)
+    }
+
+    /// 选中的草稿检查结果；只有配置/选择/运行配置未变时才有值。
+    pub fn selected_draft_plan(&self) -> Option<&DraftPlan> {
+        self.selected_draft_check()
+            .and_then(|check| check.plan.as_ref())
+    }
+
+    /// 选中的草稿方式是否需要先下载文件（仅当本机确实能运行该草稿）。
+    pub fn draft_download_required(&self) -> bool {
+        let profile = self.selected_profile();
+        if !profile.drafting.needs_drafter() {
+            return false;
+        }
+        self.selected_draft_check()
+            .and_then(|check| check.plan.as_ref())
+            .map(DraftPlan::blocks_start)
+            .unwrap_or(false)
+    }
+
+    /// 正在检查所选草稿：此时启动按钮先等待检查结果。
+    pub fn draft_check_pending(&self) -> bool {
+        let profile = self.selected_profile();
+        if !profile.drafting.needs_drafter() {
+            return false;
+        }
+        self.selected_draft_check()
+            .is_some_and(|check| check.loading)
+    }
+
+    /// 所选草稿检查失败（不影响其他配置，仅用于界面提示）。
+    pub fn draft_check_error(&self) -> Option<&str> {
+        let profile = self.selected_profile();
+        if !profile.drafting.needs_drafter() {
+            return None;
+        }
+        self.selected_draft_check()
+            .and_then(|check| check.error.as_deref())
+    }
+
+    /// 已绑定/已安装，且不需要先下载所选草稿。
+    pub fn selected_ready_to_start(&self) -> bool {
+        self.selected_ready_to_start_without_draft() && !self.draft_download_required()
+    }
+
+    fn selected_ready_to_start_without_draft(&self) -> bool {
+        let profile = self.selected_profile();
+        let bound = profile.source_config.is_some() && !profile.missing;
+        let installed = self
+            .selected_catalog_size()
+            .map(|size| size.installed)
+            .unwrap_or(false);
+        (bound || installed) && !profile.dirty
+    }
+
     /// 当前配置是否需要下载（模型库里没有对应安装、也没有绑定运行配置）。
     pub fn download_target(&self) -> Option<DownloadTarget> {
         let profile = self.selected_profile();
@@ -815,17 +898,6 @@ impl App {
             title: family.title.clone(),
             quant: size.label.clone(),
         })
-    }
-
-    /// 已绑定（可启动）或模型库里已安装（绑定后即可启动）。
-    pub fn selected_ready_to_start(&self) -> bool {
-        let profile = self.selected_profile();
-        let bound = profile.source_config.is_some() && !profile.missing;
-        let installed = self
-            .selected_catalog_size()
-            .map(|size| size.installed)
-            .unwrap_or(false);
-        (bound || installed) && !profile.dirty
     }
 
     /// 启动前把「已安装但未绑定」或「来源已失效」的配置补上运行来源。
@@ -852,6 +924,9 @@ impl App {
 
     /// 打开下载弹窗并启动后台安装器（模型 + 预测草稿；引擎状态随安装步骤显示）。
     fn start_download(&mut self) -> Task<Message> {
+        if self.download_target().is_none() && self.draft_download_required() {
+            return self.start_draft_download();
+        }
         let Some(target) = self.download_target() else {
             return Task::none();
         };
@@ -897,6 +972,7 @@ impl App {
             progress: None,
             detail: String::new(),
             state: DownloadState::Running,
+            draft_only: false,
             started: Instant::now(),
         });
         self.dialog = Some(Dialog::Download);
@@ -904,6 +980,77 @@ impl App {
         let draft_stage = self.lang().download_stage_draft().to_owned();
         Task::run(
             download_stream(cli, options, target, drafting, images, draft_stage, control),
+            move |event| Message::DownloadProgress(seq, event),
+        )
+    }
+
+    /// 只下载已安装模型缺的预测草稿（不重新安装模型）。
+    fn start_draft_download(&mut self) -> Task<Message> {
+        let Some(cli) = self.cli.clone() else {
+            return Task::none();
+        };
+        if self
+            .download
+            .as_ref()
+            .is_some_and(|job| job.state == DownloadState::Running)
+        {
+            self.dialog = Some(Dialog::Download);
+            return Task::none();
+        }
+        let profile = self.selected_profile().clone();
+        let size = self.selected_catalog_size().cloned();
+        let title = format!("{} · {}", profile.model, profile.quant);
+        let target = DownloadTarget {
+            family: size
+                .as_ref()
+                .map(|size| size.family.clone())
+                .unwrap_or_default(),
+            model: size
+                .as_ref()
+                .map(|size| size.model.clone())
+                .unwrap_or_default(),
+            title: profile.model.clone(),
+            quant: profile.quant.clone(),
+        };
+        self.log(
+            LogLevel::Info,
+            format!("draft download requested · {}", profile.name),
+        );
+        self.download_seq = self.download_seq.wrapping_add(1);
+        let seq = self.download_seq;
+        let control = Arc::new(DownloadControl::default());
+        self.download_control = Some(control.clone());
+        let stage = self.lang().download_stage_draft().to_owned();
+        self.download = Some(DownloadJob {
+            profile_id: profile.id,
+            seq,
+            title,
+            target,
+            steps: vec![DownloadStep {
+                title: stage.clone(),
+                state: StepState::Running,
+            }],
+            current: stage.clone(),
+            progress: None,
+            detail: String::new(),
+            state: DownloadState::Running,
+            draft_only: true,
+            started: Instant::now(),
+        });
+        self.dialog = Some(Dialog::Download);
+        let options = self.long_options();
+        let config = profile.source_config.clone();
+        let mode = profile.drafting.cli_mode();
+        let family = size
+            .as_ref()
+            .map(|size| size.family.clone())
+            .unwrap_or_default();
+        let model = size
+            .as_ref()
+            .map(|size| size.model.clone())
+            .unwrap_or_default();
+        Task::run(
+            draft_download_stream(cli, options, config, family, model, mode, stage, control),
             move |event| Message::DownloadProgress(seq, event),
         )
     }
@@ -1049,6 +1196,7 @@ impl App {
                     tasks.push(self.update(Message::SaveProfile));
                 }
                 tasks.push(self.load_remote());
+                tasks.push(self.start_draft_check());
                 tasks.push(self.poll_service_status(true));
                 return Task::batch(tasks);
             }
@@ -1559,6 +1707,72 @@ impl App {
         self.refresh_engine_usage();
     }
 
+    /// 检查当前选择是否还需要下载预测草稿（MTP / DFlash2）。
+    fn start_draft_check(&mut self) -> Task<Message> {
+        let profile = self.selected_profile().clone();
+        if !profile.drafting.needs_drafter() {
+            self.draft_check = None;
+            return Task::none();
+        }
+        let Some(cli) = self.cli.clone() else {
+            return Task::none();
+        };
+        let size = self.selected_catalog_size().cloned();
+        let config = profile
+            .source_config
+            .clone()
+            .filter(|path| std::path::Path::new(path).is_file());
+        if config.is_none() && size.is_none() {
+            self.draft_check = None;
+            return Task::none();
+        }
+        self.draft_check_seq = self.draft_check_seq.wrapping_add(1);
+        let seq = self.draft_check_seq;
+        self.draft_check = Some(DraftCheck {
+            seq,
+            profile_id: profile.id,
+            drafting: profile.drafting,
+            source_config: profile.source_config.clone(),
+            loading: true,
+            plan: None,
+            error: None,
+        });
+        let family = size
+            .as_ref()
+            .map(|size| size.family.clone())
+            .unwrap_or_default();
+        let model = size
+            .as_ref()
+            .map(|size| size.model.clone())
+            .unwrap_or_default();
+        let mode = profile.drafting.cli_mode();
+        let options = self.run_options();
+        Task::perform(
+            async move {
+                let value = cli
+                    .drafting_plan(
+                        config.as_deref(),
+                        (!family.is_empty()).then_some(family.as_str()),
+                        (!model.is_empty()).then_some(model.as_str()),
+                        mode,
+                        &options,
+                    )
+                    .await
+                    .map_err(|error| error.message)?;
+                if value.get("ok").and_then(serde_json::Value::as_bool) == Some(false) {
+                    let message = value
+                        .pointer("/error/message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("无法检查预测草稿")
+                        .to_owned();
+                    return Err(message);
+                }
+                Ok(value)
+            },
+            move |result| Message::DraftPlanLoaded(seq, result),
+        )
+    }
+
     fn load_remote(&self) -> Task<Message> {
         let Some(cli) = &self.cli else {
             return Task::none();
@@ -1638,6 +1852,11 @@ impl App {
         if profile.dirty {
             self.toast("请先保存配置，再启动服务");
             self.log(LogLevel::Warn, "start blocked · unsaved profile edits");
+            return Task::none();
+        }
+        if index == self.selected && self.draft_download_required() {
+            self.toast(self.lang().draft_required_toast());
+            self.log(LogLevel::Warn, "start blocked · drafter not downloaded");
             return Task::none();
         }
         if profile.source_config.is_none() || profile.cli_profile.trim().is_empty() {
@@ -1878,6 +2097,7 @@ impl App {
                         self.external_model.clear();
                     }
                     let mut tasks = vec![self.load_remote(), self.probe_external()];
+                    tasks.push(self.start_draft_check());
                     if self.settings.auto_update && !self.checking_updates {
                         self.log(LogLevel::Info, "auto update check enabled");
                         self.auto_check = true;
@@ -1918,10 +2138,11 @@ impl App {
                 if self.state_dirty || self.settings_dirty {
                     self.persist();
                 }
+                let draft = self.start_draft_check();
                 if dev_env("STRATA_AUTOSAVE").is_some() && self.cli.is_some() {
-                    return self.update(Message::SaveProfile);
+                    return Task::batch([self.update(Message::SaveProfile), draft]);
                 }
-                Task::none()
+                draft
             }
             Message::CatalogLoaded(result) => {
                 match result {
@@ -1937,7 +2158,7 @@ impl App {
                 if self.state_dirty {
                     self.persist();
                 }
-                Task::none()
+                self.start_draft_check()
             }
             Message::EnginesLoaded(result) => {
                 match result {
@@ -1968,7 +2189,7 @@ impl App {
                         self.log(LogLevel::Warn, format!("profile sync failed · {error}"))
                     }
                 }
-                Task::none()
+                self.start_draft_check()
             }
 
             Message::ServiceAction => match self.phase {
@@ -2369,7 +2590,7 @@ impl App {
                 if index < self.profiles.len() {
                     self.selected = index;
                 }
-                Task::none()
+                self.start_draft_check()
             }
             Message::NewProfile => {
                 let id = self.profiles.iter().map(|p| p.id).max().unwrap_or(0) + 1;
@@ -2385,7 +2606,7 @@ impl App {
                 self.state_dirty = true;
                 self.refresh_engine_usage();
                 self.toast(self.lang().toast_created());
-                Task::none()
+                self.start_draft_check()
             }
             Message::SaveProfile => {
                 if self.pending_start == Some(self.selected) {
@@ -2478,19 +2699,22 @@ impl App {
                     let profile = self.selected_profile().clone();
                     if profile.source_config.is_none() && profile.local_path.is_none() {
                         self.toast("配置已保存为草稿；选择已安装的模型后才能启动");
-                        return Task::none();
+                        return self.start_draft_check();
                     }
                     let options = self.run_options();
-                    return Task::perform(
-                        async move {
-                            service::sync_profile(&cli, &profile, &options)
-                                .await
-                                .map_err(|error| error.message)
-                        },
-                        Message::ProfileSynced,
-                    );
+                    return Task::batch([
+                        Task::perform(
+                            async move {
+                                service::sync_profile(&cli, &profile, &options)
+                                    .await
+                                    .map_err(|error| error.message)
+                            },
+                            Message::ProfileSynced,
+                        ),
+                        self.start_draft_check(),
+                    ]);
                 }
-                Task::none()
+                self.start_draft_check()
             }
             Message::RequestRemoveProfile => {
                 let running = self.service_profile == Some(self.selected) && self.phase.is_ready();
@@ -2541,7 +2765,7 @@ impl App {
                     self.toast(self.lang().toast_removed());
                 }
                 self.dialog = None;
-                Task::none()
+                self.start_draft_check()
             }
             Message::SetDefaultProfile => {
                 let profile = self.selected_profile();
@@ -2595,7 +2819,7 @@ impl App {
                 }
                 self.touch();
                 self.refresh_engine_usage();
-                Task::none()
+                self.start_draft_check()
             }
             Message::EditorQuant(choice) => {
                 let family = self
@@ -2613,12 +2837,12 @@ impl App {
                         self.select_catalog_size(&family, &size);
                         self.refresh_engine_usage();
                         self.touch();
-                        return Task::none();
+                        return self.start_draft_check();
                     }
                 }
                 self.selected_profile_mut().quant = choice.label;
                 self.touch();
-                Task::none()
+                self.start_draft_check()
             }
             Message::EditorContext(value) => {
                 self.selected_profile_mut().context = value;
@@ -2638,7 +2862,7 @@ impl App {
             Message::EditorDrafting(value) => {
                 self.selected_profile_mut().drafting = value;
                 self.touch();
-                Task::none()
+                self.start_draft_check()
             }
             Message::EditorImages(value) => {
                 self.selected_profile_mut().images = value;
@@ -2837,6 +3061,24 @@ impl App {
             Message::BeginDownload => self.start_download(),
             Message::CancelDownload => self.cancel_download(),
             Message::DownloadProgress(seq, event) => self.apply_download_event(seq, event),
+            Message::DraftPlanLoaded(seq, result) => {
+                if let Some(check) = self.draft_check.as_mut()
+                    && check.seq == seq
+                {
+                    check.loading = false;
+                    match result {
+                        Ok(value) => {
+                            check.plan = Some(service::draft_plan(&value));
+                            check.error = None;
+                        }
+                        Err(error) => {
+                            check.plan = None;
+                            check.error = Some(error);
+                        }
+                    }
+                }
+                Task::none()
+            }
             Message::EngineUpdateChecked(component, result) => {
                 self.checking_updates = false;
                 match result {
@@ -3737,6 +3979,35 @@ fn download_stream(
         }
         let message = if !ok && message.is_empty() {
             "installer failed".to_owned()
+        } else {
+            message
+        };
+        let _ = tx.send(DownloadEvent::Finished { ok, message });
+    });
+    iced::futures::stream::poll_fn(move |cx| rx.poll_recv(cx))
+}
+
+/// 只补预测草稿的下载流：用运行配置定位数据目录；没有配置时退回家族/模型名。
+fn draft_download_stream(
+    cli: Cli,
+    options: RunOptions,
+    config: Option<String>,
+    family: String,
+    model: String,
+    mode: &'static str,
+    stage: String,
+    control: Arc<DownloadControl>,
+) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
+    tokio::spawn(async move {
+        let _ = tx.send(DownloadEvent::Step(stage));
+        let command = match config.filter(|path| std::path::Path::new(path).is_file()) {
+            Some(path) => cli.drafting_fetch_config(&path, mode, &options),
+            None => cli.drafting_fetch(&family, &model, mode, &options),
+        };
+        let (ok, message) = run_installer_jsonl(command, &tx, &control, None).await;
+        let message = if !ok && message.is_empty() {
+            "drafting download failed".to_owned()
         } else {
             message
         };

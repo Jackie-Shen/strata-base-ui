@@ -6,8 +6,8 @@ use serde_json::{Map, Value};
 
 use crate::cli::{Cli, CliError, RunOptions};
 use crate::model::{
-    ArgPair, CatalogFamily, CatalogSize, DiscoveredModel, Drafting, EngineFamily, EngineState,
-    EngineVersion, Profile, Scope, profile_id_for,
+    ArgPair, CatalogFamily, CatalogSize, DiscoveredModel, DraftPlan, Drafting, EngineFamily,
+    EngineState, EngineVersion, Profile, Scope, profile_id_for,
 };
 use crate::storage;
 
@@ -710,6 +710,38 @@ fn config_vision_gpu(config: &Value) -> bool {
     }
 }
 
+/// 解析 `strata drafting plan --output json` 的结果。
+pub fn draft_plan(value: &Value) -> DraftPlan {
+    let field = |key: &str| {
+        value
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut text = field("text");
+    if text.is_empty() {
+        text = field("line");
+    }
+    DraftPlan {
+        needed: value
+            .get("needed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        ready: value.get("ready").and_then(Value::as_bool).unwrap_or(false),
+        serves: value.get("serves").and_then(Value::as_bool).unwrap_or(true),
+        mtp_needed: value
+            .get("mtp_needed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        gb: value.get("gb").and_then(Value::as_f64).unwrap_or(0.0),
+        drafter: field("drafter"),
+        choice: field("choice"),
+        text,
+        note: field("note"),
+    }
+}
+
 fn config_drafting(config: &Value) -> Drafting {
     match config
         .get("drafting")
@@ -1025,6 +1057,40 @@ mod tests {
         let info = parse_runtime(&value);
         assert_eq!(info.state, "starting");
         assert_eq!(info.phase, "loading");
+    }
+
+    #[test]
+    fn parses_draft_plan_status() {
+        let value = serde_json::json!({
+            "ok": true,
+            "needed": true,
+            "ready": false,
+            "serves": true,
+            "mtp_needed": false,
+            "gb": 0.79,
+            "drafter": "off",
+            "choice": "dflash2",
+            "text": "The DFlash2 drafter is 0.79 GB to download.",
+            "note": "no drafter is downloaded yet"
+        });
+        let plan = draft_plan(&value);
+        assert!(plan.needed);
+        assert!(!plan.ready);
+        assert!(plan.serves);
+        assert!(plan.blocks_start());
+        assert_eq!(plan.drafter, "off");
+        assert_eq!(plan.choice, "dflash2");
+        assert_eq!(plan.gb, 0.79);
+        assert!(plan.text.contains("0.79 GB"));
+
+        let ready = draft_plan(&serde_json::json!({
+            "ok": true, "needed": false, "ready": true, "serves": true
+        }));
+        assert!(!ready.needed);
+        assert!(ready.ready);
+        assert!(!ready.blocks_start());
+        // 缺字段时 serves 按 true 处理，避免把未知硬件误判成不可用。
+        assert!(ready.serves);
     }
 
     #[test]

@@ -927,7 +927,11 @@ fn download_dialog(app: &App) -> Element<'_, Message> {
     }
 
     dialog_card(
-        lang.download_title(),
+        if job.draft_only {
+            lang.download_title_draft()
+        } else {
+            lang.download_title()
+        },
         Some(&job.title),
         lang.action_close(),
         body.into(),

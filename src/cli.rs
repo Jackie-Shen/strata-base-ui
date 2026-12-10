@@ -743,6 +743,52 @@ impl Cli {
         command
     }
 
+    /// 只给一个已安装模型补预测草稿：用运行配置定位数据目录与模型，不重新安装模型。
+    pub fn drafting_fetch_config(&self, config: &str, mode: &str, options: &RunOptions) -> Command {
+        let mut command = self.command(options);
+        command.args([
+            "drafting",
+            "fetch",
+            "--config",
+            config,
+            "--mode",
+            mode,
+            "--if-needed",
+            "--output",
+            "jsonl",
+        ]);
+        command
+    }
+
+    /// 查询所选草稿是否还需要下载（`strata drafting plan --output json`）。
+    pub async fn drafting_plan(
+        &self,
+        config: Option<&str>,
+        family: Option<&str>,
+        model: Option<&str>,
+        mode: &str,
+        options: &RunOptions,
+    ) -> Result<Value, CliError> {
+        let mut args = vec![
+            "drafting".to_owned(),
+            "plan".to_owned(),
+            "--mode".to_owned(),
+            mode.to_owned(),
+            "--output".to_owned(),
+            "json".to_owned(),
+        ];
+        if let Some(config) = config.map(str::trim).filter(|value| !value.is_empty()) {
+            args.extend(["--config".to_owned(), config.to_owned()]);
+        }
+        if let Some(family) = family.map(str::trim).filter(|value| !value.is_empty()) {
+            args.extend(["--family".to_owned(), family.to_owned()]);
+        }
+        if let Some(model) = model.map(str::trim).filter(|value| !value.is_empty()) {
+            args.extend(["--model".to_owned(), model.to_owned()]);
+        }
+        self.json(&args, options).await
+    }
+
     pub async fn downloads(&self, options: &RunOptions) -> Result<Value, CliError> {
         self.json(
             &[
