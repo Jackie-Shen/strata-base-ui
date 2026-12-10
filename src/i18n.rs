@@ -311,6 +311,7 @@ strings! {
     source_huggingface: "Hugging Face" / "Hugging Face",
     source_modelscope: "ModelScope" / "ModelScope",
     proxy: "HTTP 代理" / "HTTP proxy",
+    gateway_failed: "前置网关启动失败" / "Gateway failed to start",
     diagnostics: "DIAGNOSTICS" / "DIAGNOSTICS",
 
     logs_eyebrow: "DIAGNOSTICS" / "DIAGNOSTICS",

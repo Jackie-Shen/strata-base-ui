@@ -5,6 +5,7 @@
 mod app;
 mod cli;
 mod fonts;
+mod gateway;
 mod hardware;
 mod i18n;
 mod icons;

@@ -1,13 +1,14 @@
 //! 应用状态机与消息调度。UI 只发意图、读取快照。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iced::{Task, window};
 
 use crate::cli::{self, Cli, RunOptions};
+use crate::gateway;
 use crate::hardware;
 use crate::i18n::{Lang, Locale};
 use crate::model::*;
@@ -72,6 +73,12 @@ pub enum Message {
     ServiceStopped(Result<RuntimeInfo, String>),
     ServiceStatus(u64, Result<RuntimeInfo, String>),
     ServiceSettled(ServicePhase),
+    GatewayClosed {
+        seq: u64,
+        host: String,
+        external: u16,
+        error: Option<String>,
+    },
     TelemetryLoaded(u64, Result<Telemetry, String>),
     CopyBaseUrl,
     ToggleKeyVisibility,
@@ -350,6 +357,13 @@ pub struct App {
     pub catalog: Vec<CatalogFamily>,
     pub(crate) model_options: crate::ui::models::ModelOptions,
     pub service_api_url: Option<String>,
+    /// 前置网关：对外端口 = 配置端口，转发到 CLI 的随机端口。
+    gateway: Option<gateway::GatewayHandle>,
+    /// 对外地址变更时，等旧监听真正退出后再绑定。
+    gateway_pending: Option<(String, u16, u16)>,
+    gateway_seq: u64,
+    /// 绑定失败的地址；同样的地址不再自动重试，直到服务重启或配置保存。
+    gateway_failed: Option<(String, u16)>,
     pub service_api_key: String,
     pub external_model: String,
     pub service_instance: String,
@@ -515,6 +529,10 @@ impl App {
             catalog: Vec::new(),
             model_options: Default::default(),
             service_api_url: None,
+            gateway: None,
+            gateway_pending: None,
+            gateway_seq: 0,
+            gateway_failed: None,
             service_api_key: String::new(),
             external_model: String::new(),
             service_instance: String::new(),
@@ -1239,12 +1257,129 @@ impl App {
         if self.phase != ServicePhase::Ready {
             return None;
         }
+        // 受管实例的对外地址始终是配置里的端口；CLI 的随机内部端口不对外展示。
+        if let Some(profile) = self.runtime_profile() {
+            return Some(profile.client_url());
+        }
+        // 外部实例没有本地配置，用探测到的地址。
         if let Some(url) = &self.service_api_url {
             let base = url.trim_end_matches('/');
             let base = base.strip_suffix("/v1").unwrap_or(base);
             return Some(format!("{base}/v1"));
         }
-        self.runtime_profile().map(|profile| profile.client_url())
+        None
+    }
+
+    /// 当前配置的对外监听地址：本机回环，或局域网的全部网卡。
+    fn gateway_endpoint(&self) -> Option<(String, u16)> {
+        if self.demo_mode()
+            || !matches!(
+                self.phase,
+                ServicePhase::Starting | ServicePhase::Ready | ServicePhase::Unready
+            )
+        {
+            return None;
+        }
+        let profile = self.runtime_profile()?;
+        let port = profile
+            .port
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|port| *port >= 1)?;
+        let host = match profile.scope {
+            Scope::Local => "127.0.0.1",
+            Scope::Lan => "0.0.0.0",
+        };
+        Some((host.to_owned(), port))
+    }
+
+    /// 运行时状态里的 CLI 端口（随机端口，来自 `api_url`）。
+    fn internal_api_port(&self) -> Option<u16> {
+        let url = self.service_api_url.as_deref()?;
+        let authority = url.split("//").nth(1)?.split('/').next()?;
+        authority.rsplit(':').next()?.parse().ok()
+    }
+
+    /// 让网关与当前服务对齐：必要时启动、更新转发目标、或换绑对外地址。
+    fn sync_gateway(&mut self) -> Task<Message> {
+        let Some((host, external)) = self.gateway_endpoint() else {
+            self.stop_gateway();
+            return Task::none();
+        };
+        let target = self.internal_api_port().unwrap_or(0);
+        let same_endpoint = self.gateway.as_ref().is_some_and(|handle| {
+            handle.host == host && handle.external_port == external
+        });
+        if same_endpoint {
+            let mut retargeted = None;
+            if let Some(handle) = self.gateway.as_ref() {
+                if target > 0 && handle.retarget(target) != target {
+                    retargeted = Some(target);
+                }
+            }
+            if let Some(port) = retargeted {
+                self.log(
+                    LogLevel::Info,
+                    format!("gateway · {host}:{external} -> 127.0.0.1:{port}"),
+                );
+            }
+            return Task::none();
+        }
+        if self.gateway.is_some() {
+            // 对外地址变了：先停旧的，等监听任务真正退出后再绑新地址。
+            self.gateway_pending = Some((host, external, target));
+            self.gateway = None; // Drop 发送停止信号
+            return Task::none();
+        }
+        if self.gateway_pending.is_some() {
+            // 旧监听还没退出；以最新配置为准。
+            self.gateway_pending = Some((host, external, target));
+            return Task::none();
+        }
+        if let Some((failed_host, failed_port)) = &self.gateway_failed {
+            if *failed_host == host && *failed_port == external {
+                return Task::none();
+            }
+        }
+        self.start_gateway(host, external, target)
+    }
+
+    fn start_gateway(&mut self, host: String, external: u16, target: u16) -> Task<Message> {
+        self.gateway_seq = self.gateway_seq.wrapping_add(1);
+        let seq = self.gateway_seq;
+        let target = Arc::new(AtomicU16::new(target));
+        let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+        let target_port = target.load(Ordering::Relaxed);
+        self.log(
+            LogLevel::Info,
+            if target_port > 0 {
+                format!("gateway · {host}:{external} -> 127.0.0.1:{target_port}")
+            } else {
+                format!("gateway · listening on {host}:{external} (service starting)")
+            },
+        );
+        self.gateway = Some(gateway::GatewayHandle::new(
+            seq,
+            host.clone(),
+            external,
+            target.clone(),
+            stop_tx,
+        ));
+        Task::perform(
+            gateway::serve(host.clone(), external, target, stop_rx),
+            move |error| Message::GatewayClosed {
+                seq,
+                host,
+                external,
+                error,
+            },
+        )
+    }
+
+    fn stop_gateway(&mut self) {
+        self.gateway = None;
+        self.gateway_pending = None;
     }
 
     /// CLI profile 名必须全局唯一，否则两个运行配置会互相覆盖上游 profile 文件。
@@ -1908,7 +2043,10 @@ impl App {
             options.api_key = Some(self.service_api_key.clone());
         }
         let die_pid = std::process::id();
-        Task::perform(
+        // 先占住对外端口，CLI 随机分配的端口就不会落在这里。
+        self.gateway_failed = None;
+        let gateway = self.sync_gateway();
+        let start = Task::perform(
             async move {
                 service::sync_profile(&cli, &profile, &options)
                     .await
@@ -1959,7 +2097,8 @@ impl App {
                 profile: index,
                 result,
             },
-        )
+        );
+        Task::batch([gateway, start])
     }
 
     fn stop_now(&mut self, action: StopAction) -> Task<Message> {
@@ -2015,6 +2154,7 @@ impl App {
         self.observation_generation = self.observation_generation.wrapping_add(1);
         self.phase = ServicePhase::Stopping;
         self.service_api_url = None;
+        self.stop_gateway();
         task
     }
 
@@ -2218,6 +2358,11 @@ impl App {
             }
             Message::StartConfirmed(profile) => {
                 self.dialog = None;
+                if self.phase.is_ready() {
+                    // 运行中确认的是“重启并切到局域网”：先采用新配置，避免再次弹窗。
+                    self.active_profile = self.profiles.get(profile).cloned();
+                    return self.update(Message::RestartService);
+                }
                 self.start_now(profile)
             }
             Message::RestartService => {
@@ -2227,11 +2372,27 @@ impl App {
                 let Some(index) = self.service_profile else {
                     return Task::none();
                 };
+                // 从本机切到局域网暴露时，先确认范围（与首次启动同一约束）。
+                let was_lan = self
+                    .active_profile
+                    .as_ref()
+                    .is_some_and(|profile| profile.scope == Scope::Lan);
+                let wants_lan = self
+                    .profiles
+                    .get(index)
+                    .is_some_and(|profile| profile.scope == Scope::Lan);
+                if wants_lan && !was_lan {
+                    self.dialog = Some(Dialog::ConfirmLan { profile: index });
+                    return Task::none();
+                }
+                // 重启后按当前保存的配置运行（端口、Key 等），而不是启动时的快照。
+                self.active_profile = self.profiles.get(index).cloned();
                 self.phase = ServicePhase::Starting;
                 self.scenario = Scenario::Loading;
                 self.reset_metrics();
                 self.engine_version.clear();
                 self.uptime_secs = 0;
+                self.gateway_failed = None;
                 self.log(LogLevel::Info, "restart requested · owned instance");
                 if self.demo_mode() {
                     let detail = self
@@ -2319,14 +2480,10 @@ impl App {
                         } else {
                             ServicePhase::Unready
                         };
-                        self.service_api_url = info.api_url.clone().or_else(|| {
-                            self.runtime_profile().map(|item| {
-                                format!(
-                                    "http://127.0.0.1:{}",
-                                    item.port.trim().parse::<u16>().unwrap_or(8080)
-                                )
-                            })
-                        });
+                        // 受管实例的对外地址永远是配置里的端口；CLI 的随机内部端口只用于
+                        // 遥测和网关转发，不能因为没有 api_url 就回退到对外端口——那会让
+                        // 网关把请求转发给自己。
+                        self.service_api_url = info.api_url.clone();
                         if !info.instance_id.is_empty() && !info.owner_id.is_empty() {
                             self.service_instance = info.instance_id.clone();
                             self.service_owner = info.owner_id.clone();
@@ -2353,6 +2510,7 @@ impl App {
                         self.phase = ServicePhase::Stopped;
                         self.scenario = Scenario::Stopped;
                         self.service_api_url = None;
+                        self.stop_gateway();
                         self.service_api_key.clear();
                         self.service_instance.clear();
                         self.service_owner.clear();
@@ -2365,7 +2523,9 @@ impl App {
                         self.log(LogLevel::Error, format!("start failed · {error}"));
                     }
                 }
-                self.poll_telemetry(true)
+                let gateway = self.sync_gateway();
+                let telemetry = self.poll_telemetry(true);
+                Task::batch([gateway, telemetry])
             }
             Message::ServiceStopped(result) => {
                 let id = self.stop_task.take();
@@ -2378,6 +2538,7 @@ impl App {
                         self.phase = ServicePhase::Stopped;
                         self.scenario = Scenario::Stopped;
                         self.service_api_url = None;
+                        self.stop_gateway();
                         self.service_api_key.clear();
                         self.service_instance.clear();
                         self.service_owner.clear();
@@ -2398,6 +2559,7 @@ impl App {
                     Err(error) => {
                         self.phase = ServicePhase::Unknown;
                         self.pending_start = None;
+                        self.stop_gateway();
                         self.log(LogLevel::Warn, format!("stop failed · {error}"));
                         self.toast(format!("{}: {error}", self.lang().toast_stop_failed()));
                         Task::none()
@@ -2474,6 +2636,29 @@ impl App {
                             self.log(LogLevel::Info, format!("runtime status · {error}"));
                         }
                     }
+                }
+                self.sync_gateway()
+            }
+            Message::GatewayClosed {
+                seq,
+                host,
+                external,
+                error,
+            } => {
+                let was_current = self
+                    .gateway
+                    .as_ref()
+                    .is_some_and(|handle| handle.seq == seq);
+                if was_current {
+                    self.gateway = None;
+                }
+                if let Some(error) = error.filter(|_| was_current) {
+                    self.gateway_failed = Some((host, external));
+                    self.log(LogLevel::Error, format!("gateway failed · {error}"));
+                    self.toast(format!("{}: {error}", self.lang().gateway_failed()));
+                }
+                if let Some((host, external, target)) = self.gateway_pending.take() {
+                    return self.start_gateway(host, external, target);
                 }
                 Task::none()
             }
@@ -2687,6 +2872,7 @@ impl App {
                     name = profile.name.clone();
                 }
                 self.state_dirty = true;
+                self.gateway_failed = None;
                 self.persist();
                 self.toast(self.lang().toast_saved());
                 self.log(
@@ -3615,6 +3801,7 @@ impl App {
                 self.quitting = true;
                 self.dialog = None;
                 self.persist();
+                self.stop_gateway();
                 self.toast(self.lang().toast_quitting());
                 // 退出应用时一并结束下载进程树，避免界面关闭后安装器继续在后台下载。
                 if let Some(control) = &self.download_control {
@@ -3690,6 +3877,7 @@ impl App {
                             );
                             self.phase = ServicePhase::External;
                             self.scenario = Scenario::External;
+                            self.stop_gateway();
                         }
                         self.service_api_url = Some(url);
                         self.external_model = model;

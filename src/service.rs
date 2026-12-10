@@ -640,14 +640,9 @@ pub async fn sync_profile(
             .await?;
     }
 
-    let host = match profile.scope {
-        Scope::Local => "127.0.0.1",
-        Scope::Lan => "0.0.0.0",
-    };
-    let mut assignments = vec![format!("host={host}")];
-    if let Ok(port) = profile.port.trim().parse::<u16>() {
-        assignments.push(format!("port={port}"));
-    }
+    // 对外端口是配置里的端口，由桌面端的前置网关监听；CLI 自己绑 0（随机端口），
+    // 实际端口从运行时状态的 api_url 读回。CLI 只监听回环，局域网由网关按配置暴露。
+    let mut assignments = vec!["host=127.0.0.1".to_owned(), "port=0".to_owned()];
     if let Ok(parallel) = profile.parallel.trim().parse::<u16>() {
         assignments.push(format!("parallel={parallel}"));
     }

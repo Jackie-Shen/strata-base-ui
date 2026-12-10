@@ -54,6 +54,10 @@ Runtime discovery defaults to the package. Clear `STRATA_CLI` and restart to swi
 
 Packaging copies only the Control runtime itself and never `config\`, `models\`, `cli\models`, `components\`, `cli\install`, `cli\profiles`, logs, or credentials. The runtime can still be upgraded later through the in-app updater.
 
+### The API endpoint
+
+The port in a profile is the **external** port. The desktop manager serves it with an HTTP/1.1 forwarding front (streaming responses are re-framed as chunked, so `text/event-stream` arrives as it is generated); Strata itself runs on a random loopback port. For LAN access the front listens on the network adapter, so Windows Firewall must allow the manager's inbound connection.
+
 ## Data and configuration
 
 Release builds use `config\`, `components\`, and `cli\` alongside the executable; models default to `cli\models\`. Standard Cargo development builds in `target\debug` use the same directories at the project root. The legacy `cli\manager\` directory is copied into `config\` on first launch; legacy `cli\components` is merged into the program root without overwriting existing files. If an existing install still keeps models in the program-root `models`, that directory stays in use as an explicit setting so saved run configurations keep working; new downloads default to `cli\models`.
