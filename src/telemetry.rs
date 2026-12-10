@@ -194,26 +194,6 @@ fn gib(bytes: Option<f64>) -> f32 {
     (bytes.unwrap_or(0.0) / 1024.0 / 1024.0 / 1024.0) as f32
 }
 
-pub async fn unload(api_url: &str, api_key: &str) -> Result<(), String> {
-    let base = api_url.trim_end_matches('/');
-    let base = base.strip_suffix("/v1").unwrap_or(base);
-    let url = format!("{base}/v1/unload");
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|error| error.to_string())?;
-    let mut request = client.post(&url).json(&serde_json::json!({}));
-    if !api_key.trim().is_empty() {
-        request = request.header("Authorization", format!("Bearer {api_key}"));
-    }
-    let response = request.send().await.map_err(|error| error.to_string())?;
-    if response.status().is_success() {
-        Ok(())
-    } else {
-        Err(format!("HTTP {}", response.status().as_u16()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

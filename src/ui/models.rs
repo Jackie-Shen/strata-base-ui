@@ -16,16 +16,18 @@ use crate::theme;
 use crate::ui::components::{self, badge, divider, dot, primary_maybe, secondary, small};
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let body = column![runtime_strip(app)].spacing(12).push(
+    column![
+        runtime_strip(app),
         row![
             profile_list(app),
             keyed_column![(app.selected_profile().id, profile_editor(app))].width(Length::Fill),
         ]
-        .spacing(12)
+        .spacing(14)
         .align_y(Alignment::Start),
-    );
-
-    body.width(Length::Fill).into()
+    ]
+    .spacing(14)
+    .width(Length::Fill)
+    .into()
 }
 
 fn runtime_strip(app: &App) -> Element<'_, Message> {
@@ -88,32 +90,25 @@ fn runtime_strip(app: &App) -> Element<'_, Message> {
         .spacing(4)
     };
 
-    let can_restart = profile.is_some() && app.phase.is_ready() && !app.unloading();
-    let can_unload = profile.is_some() && app.phase == ServicePhase::Ready && !app.unloading();
+    let mut content = row![state.width(Length::Fill)]
+        .spacing(8)
+        .align_y(Alignment::Center);
 
-    container(
-        row![
-            state.width(Length::Fill),
-            components::small_maybe(
-                lang.action_unload(),
-                can_unload.then_some(Message::UnloadModel),
-            ),
-            components::small_maybe(
-                lang.action_restart(),
-                can_restart.then_some(Message::RestartService),
-            ),
-        ]
-        .spacing(7)
-        .align_y(Alignment::Center),
-    )
-    .style(if active {
-        theme::accent_panel
-    } else {
-        theme::neutral_panel
-    })
-    .padding(Padding::from([9.0, 15.0]))
-    .width(Length::Fill)
-    .into()
+    if profile.is_some() && app.phase.is_ready() {
+        content = content
+            .push(small(lang.action_unload(), Message::UnloadModel))
+            .push(small(lang.action_restart(), Message::RestartService));
+    }
+
+    container(content)
+        .style(if active {
+            theme::accent_panel
+        } else {
+            theme::neutral_panel
+        })
+        .padding(Padding::from([10.0, 16.0]))
+        .width(Length::Fill)
+        .into()
 }
 
 fn profile_list(app: &App) -> Element<'_, Message> {
@@ -126,9 +121,9 @@ fn profile_list(app: &App) -> Element<'_, Message> {
 
     let head = row![
         text(lang.configs())
-            .size(11.0)
-            .font(crate::fonts::mono())
-            .color(theme::SOFT),
+            .size(13)
+            .font(crate::fonts::semibold())
+            .color(theme::TEXT),
         Space::new().width(Length::Fill),
         small(lang.new_profile(), Message::NewProfile),
     ]
@@ -152,9 +147,9 @@ fn profile_list(app: &App) -> Element<'_, Message> {
     .style(theme::panel)
     .padding(14)
     .width(Length::Fixed(if app.settings.window_width < 1140.0 {
-        208.0
+        196.0
     } else {
-        252.0
+        232.0
     }))
     .into()
 }
@@ -164,34 +159,31 @@ fn profile_item<'a>(app: &App, index: usize, profile: &'a Profile) -> Element<'a
     let selected = app.selected == index;
     let running = app.service_profile == Some(index) && app.phase.is_ready();
 
-    let mut top = row![
-        text(&profile.name)
-            .size(13.0)
-            .font(crate::fonts::semibold())
-            .color(theme::TEXT)
-    ]
-    .spacing(5)
-    .align_y(Alignment::Center);
-
-    if running {
-        top = top.push(badge(lang.label_running(), Tone::Success));
+    let status = if running {
+        badge(lang.label_running(), Tone::Success)
     } else if profile.missing {
-        top = top.push(badge(lang.label_missing_model(), Tone::Warning));
+        badge(lang.label_missing_model(), Tone::Warning)
     } else if profile.dirty {
-        top = top.push(badge(lang.label_dirty(), Tone::Warning));
+        badge(lang.label_dirty(), Tone::Warning)
     } else {
-        top = top.push(badge(lang.label_ready(), Tone::Neutral));
-    }
+        badge(lang.label_ready(), Tone::Neutral)
+    };
+    let mut badges = row![status].spacing(5);
     if app.settings.default_profile_id == Some(profile.id) {
-        top = top.push(badge(lang.default_profile(), Tone::Neutral));
+        badges = badges.push(badge(lang.default_profile(), Tone::Neutral));
     }
 
     button(
         column![
-            top,
+            text(&profile.name)
+                .size(13)
+                .font(crate::fonts::semibold())
+                .color(theme::TEXT)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
             text(format!("{} · {}", profile.model, profile.quant))
                 .size(11.5)
-                .color(iced::Color::from_rgb8(0xA9, 0xB8, 0xC0)),
+                .color(theme::MUTED)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
             text(format!(
                 "{} · {} {} · {}:{}",
                 profile.context_label(),
@@ -206,8 +198,9 @@ fn profile_item<'a>(app: &App, index: usize, profile: &'a Profile) -> Element<'a
             ))
             .size(10.5)
             .color(theme::SOFT),
+            badges,
         ]
-        .spacing(2),
+        .spacing(4),
     )
     .width(Length::Fill)
     .padding(Padding::from([8.0, 10.0]))
@@ -234,10 +227,8 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
     } else {
         lang.action_start()
     };
-    let action_message = if running {
-        (!app.unloading()).then_some(Message::ToggleSelected)
-    } else if can_start {
-        (!app.unloading()).then_some(Message::ToggleSelected)
+    let action_message = if running || can_start {
+        Some(Message::ToggleSelected)
     } else if can_download {
         Some(Message::BeginDownload)
     } else {
@@ -277,39 +268,39 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
 
     let header = column![
         row![
-            text(lang.profile_editor())
-                .size(14)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT)
-                .width(Length::Fill),
+            row![
+                text(lang.profile_editor())
+                    .size(14)
+                    .font(crate::fonts::semibold())
+                    .color(theme::TEXT),
+                badge(
+                    if profile.dirty {
+                        lang.label_dirty()
+                    } else {
+                        lang.label_saved()
+                    },
+                    if profile.dirty {
+                        Tone::Warning
+                    } else {
+                        Tone::Neutral
+                    },
+                ),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .width(Length::Fill),
             editor_actions,
         ]
         .spacing(8)
         .align_y(Alignment::Center),
-        row![
-            components::field(
-                lang.profile_name(),
-                text_input(lang.profile_name(), &profile.name)
-                    .on_input(Message::EditorName)
-                    .padding(7)
-                    .size(13)
-                    .style(theme::input),
-            ),
-            badge(
-                if profile.dirty {
-                    lang.label_dirty()
-                } else {
-                    lang.label_saved()
-                },
-                if profile.dirty {
-                    Tone::Warning
-                } else {
-                    Tone::Neutral
-                },
-            ),
-        ]
-        .spacing(8)
-        .align_y(Alignment::End),
+        components::field(
+            lang.profile_name(),
+            text_input(lang.profile_name(), &profile.name)
+                .on_input(Message::EditorName)
+                .padding(7)
+                .size(13)
+                .style(theme::input),
+        ),
     ]
     .spacing(12);
 
@@ -343,14 +334,6 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
         .style(theme::panel)
         .padding(Padding::from([15.0, 18.0]))
         .width(Length::Fill)
-        .into()
-}
-
-fn section(label: impl Into<String>) -> Element<'static, Message> {
-    text(label.into())
-        .size(11.0)
-        .font(crate::fonts::mono())
-        .color(iced::Color::from_rgb8(0x9F, 0xB4, 0xA8))
         .into()
 }
 
@@ -480,7 +463,7 @@ fn model_section(app: &App) -> Element<'_, Message> {
     );
 
     let mut content = column![
-        section(lang.section_model()),
+        components::section_title(lang.section_model()),
         row![model_field, quant_field].spacing(10),
     ]
     .spacing(8);
@@ -556,37 +539,38 @@ fn model_section(app: &App) -> Element<'_, Message> {
         .selected_catalog_size()
         .map(|size| size.images)
         .unwrap_or(true);
-    content = content.push(
-        row![
-            checkbox(profile.images && images_supported)
-                .label(lang.images())
-                .on_toggle_maybe(images_supported.then_some(Message::EditorImages))
-                .size(15.0)
-                .style(theme::checkbox_style)
-        ]
-        .align_y(Alignment::Center),
-    );
+    let mut image_controls = row![
+        checkbox(profile.images && images_supported)
+            .label(lang.images())
+            .on_toggle_maybe(images_supported.then_some(Message::EditorImages))
+            .size(15.0)
+            .style(theme::checkbox_style)
+    ]
+    .spacing(10)
+    .align_y(Alignment::Center);
     if images_supported {
-        let gpu_label = lang.vision_gpu().to_owned();
+        let gpu_label = lang.vision_gpu();
         let selected = if profile.vision_gpu {
-            lang.vision_gpu().to_owned()
+            gpu_label
         } else {
-            lang.vision_cpu().to_owned()
+            lang.vision_cpu()
         };
-        content = content.push(components::field(
-            lang.vision_device(),
-            pick_list(
-                vec![gpu_label.clone(), lang.vision_cpu().to_owned()],
-                Some(selected),
-                move |value: String| Message::EditorVisionGpu(value == gpu_label),
-            )
-            .text_size(12.5)
-            .padding([6, 8])
-            .width(Length::Fill)
-            .style(theme::pick),
-        ));
+        image_controls = image_controls
+            .push(Space::new().width(Length::Fill))
+            .push(text(lang.vision_device()).size(12).color(theme::MUTED))
+            .push(
+                pick_list(
+                    [gpu_label, lang.vision_cpu()],
+                    Some(selected),
+                    move |value| Message::EditorVisionGpu(value == gpu_label),
+                )
+                .text_size(12.5)
+                .padding([6, 8])
+                .width(Length::Fixed(80.0))
+                .style(theme::pick),
+            );
     }
-    content = content.push(
+    content = content.push(image_controls).push(
         text(if images_supported {
             lang.images_hint()
         } else {
@@ -664,7 +648,7 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
     );
 
     column![
-        section(lang.section_runtime()),
+        components::section_title(lang.section_runtime()),
         row![context, parallel].spacing(10),
         row![alias, drafting].spacing(10),
         text(lang.alias_hint()).size(10.5).color(theme::SOFT),
@@ -723,7 +707,7 @@ fn service_section(app: &App) -> Element<'_, Message> {
     );
 
     column![
-        section(lang.section_service()),
+        components::section_title(lang.section_service()),
         row![scope, port, token].spacing(10),
         text(lang.token_hint()).size(10.5).color(theme::SOFT),
     ]
@@ -736,7 +720,7 @@ fn args_section(app: &App) -> Element<'_, Message> {
     let profile = app.selected_profile();
 
     let head = row![
-        section(lang.extra_args()),
+        components::section_title(lang.extra_args()),
         Space::new().width(Length::Fill),
         small(lang.add_extra_arg(), Message::AddArg),
     ]

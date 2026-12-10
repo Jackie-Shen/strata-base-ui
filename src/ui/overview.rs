@@ -164,10 +164,9 @@ fn service_strip(app: &App) -> Element<'_, Message> {
     );
 
     let action = match app.phase {
-        ServicePhase::Ready | ServicePhase::Unready => components::danger_maybe(
-            lang.action_pause(),
-            (!app.unloading()).then_some(Message::ServiceAction),
-        ),
+        ServicePhase::Ready | ServicePhase::Unready => {
+            components::danger(lang.action_pause(), Message::ServiceAction)
+        }
         ServicePhase::External => primary_maybe(lang.action_start(), None),
         ServicePhase::Starting | ServicePhase::Stopping => primary_maybe(lang.action_start(), None),
         _ => primary_maybe(

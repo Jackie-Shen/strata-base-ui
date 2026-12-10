@@ -65,7 +65,6 @@ pub enum Message {
     StartConfirmed(usize),
     RestartService,
     UnloadModel,
-    Unloaded(Result<(), String>),
     ServiceStarted {
         profile: usize,
         result: Result<RuntimeInfo, String>,
@@ -153,11 +152,10 @@ pub enum Message {
     ExternalProbed(Option<(String, String)>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaskState {
-    Running,
-    Done,
-    Failed,
+enum StopAction {
+    Pause,
+    Unload,
+    SwitchTo(usize),
 }
 
 /// 右上角任务通知里由 `strata downloads` 回报的真实下载进度。
@@ -177,9 +175,7 @@ pub struct TaskNotice {
     pub id: u64,
     pub title: String,
     pub detail: String,
-    pub state: TaskState,
     pub started: Instant,
-    pub ended: Option<Instant>,
     pub progress: Option<TaskProgress>,
 }
 
@@ -368,7 +364,6 @@ pub struct App {
     task_seq: u64,
     start_task: Option<u64>,
     stop_task: Option<u64>,
-    unload_task: Option<u64>,
     engine_task: Option<u64>,
     downloads_in_flight: bool,
 }
@@ -525,7 +520,6 @@ impl App {
             task_seq: 0,
             start_task: None,
             stop_task: None,
-            unload_task: None,
             engine_task: None,
             downloads_in_flight: false,
         };
@@ -559,13 +553,9 @@ impl App {
             }
             Some("all") => {
                 let title = app.lang().task_start();
-                let running = app.begin_task(title, "iq3_s · Qwen3.8-Flash-Next".to_owned());
-                app.finish_task(Some(running), true, "iq3_s · Qwen3.8-Flash-Next".to_owned());
+                app.begin_task(title, "iq3_s · Qwen3.8-Flash-Next");
                 let title = app.lang().task_download_runtime();
-                app.begin_task(title, "Strata runtime v0.2.30".to_owned());
-                let title = app.lang().task_unload();
-                let failed = app.begin_task(title, "qwen4-35b-a3b-ud-q4_k_xl".to_owned());
-                app.finish_task(Some(failed), false, "VRAM busy".to_owned());
+                app.begin_task(title, "Strata runtime v0.2.30");
             }
             _ => {}
         }
@@ -655,50 +645,20 @@ impl App {
             id,
             title: title.into(),
             detail: detail.into(),
-            state: TaskState::Running,
             started: Instant::now(),
-            ended: None,
             progress: None,
         });
-        // 同时最多保留 4 条；优先挤掉已经结束的旧任务。
-        while self.tasks.len() > 4 {
-            match self
-                .tasks
-                .iter()
-                .position(|task| task.state != TaskState::Running)
-            {
-                Some(index) => {
-                    self.tasks.remove(index);
-                }
-                None => break,
-            }
-        }
         id
     }
 
-    /// 结束任务卡片；id 为空或任务已被清理时安全忽略。
-    pub fn finish_task(&mut self, id: Option<u64>, ok: bool, detail: impl Into<String>) {
-        let Some(id) = id else {
-            return;
-        };
-        if let Some(task) = self.tasks.iter_mut().find(|task| task.id == id) {
-            task.state = if ok {
-                TaskState::Done
-            } else {
-                TaskState::Failed
-            };
-            task.detail = detail.into();
-            task.ended = Some(Instant::now());
-        }
+    /// 任务结束时立即收起进度卡片。
+    fn finish_task(&mut self, id: Option<u64>) {
+        self.tasks.retain(|task| Some(task.id) != id);
     }
 
     /// 把 `strata downloads list` 的活动条目挂到下载类任务卡片上。
     fn apply_download_progress(&mut self, task_id: u64, value: &serde_json::Value) {
-        let Some(task) = self
-            .tasks
-            .iter_mut()
-            .find(|task| task.id == task_id && task.state == TaskState::Running)
-        else {
+        let Some(task) = self.tasks.iter_mut().find(|task| task.id == task_id) else {
             return;
         };
         let Some(items) = value.get("items").and_then(serde_json::Value::as_array) else {
@@ -778,10 +738,6 @@ impl App {
         self.active_profile
             .as_ref()
             .or_else(|| self.running_profile())
-    }
-
-    pub fn unloading(&self) -> bool {
-        self.unload_task.is_some()
     }
 
     pub fn telemetry_fresh(&self) -> bool {
@@ -1693,7 +1649,7 @@ impl App {
             return if self.service_profile == Some(index) {
                 Task::none()
             } else {
-                self.stop_now(Some(index))
+                self.stop_now(StopAction::SwitchTo(index))
             };
         }
 
@@ -1780,71 +1736,60 @@ impl App {
         )
     }
 
-    fn stop_now(&mut self, pending: Option<usize>) -> Task<Message> {
-        if self.unloading() {
+    fn stop_now(&mut self, action: StopAction) -> Task<Message> {
+        if !self.phase.is_ready() {
             return Task::none();
         }
-        if matches!(
-            self.phase,
-            ServicePhase::Stopped | ServicePhase::NotConfigured
-        ) {
-            return Task::none();
-        }
+        let profile = self.runtime_profile().cloned();
+        let title = match action {
+            StopAction::Unload => self.lang().task_unload(),
+            StopAction::Pause | StopAction::SwitchTo(_) => self.lang().task_stop(),
+        };
+        let task = if self.demo_mode() {
+            self.service_task(ServicePhase::Stopped, 600)
+        } else {
+            let (Some(cli), Some(profile)) = (self.cli.clone(), profile.as_ref()) else {
+                return Task::none();
+            };
+            let cli_profile = profile.cli_profile.clone();
+            let options = self.long_options();
+            let owner = self.service_owner.clone();
+            let instance = self.service_instance.clone();
+            Task::perform(
+                async move {
+                    let value = cli
+                        .runtime_stop(
+                            &cli_profile,
+                            (!owner.is_empty()).then_some(owner.as_str()),
+                            (!instance.is_empty()).then_some(instance.as_str()),
+                            &options,
+                        )
+                        .await
+                        .map_err(|error| error.message)?;
+                    let info = service::parse_runtime(&value);
+                    if value.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
+                        && matches!(info.state.as_str(), "stopped" | "exited" | "not_running")
+                    {
+                        Ok(info)
+                    } else {
+                        Err(info.error.unwrap_or(info.state))
+                    }
+                },
+                Message::ServiceStopped,
+            )
+        };
+
+        let detail = profile.map(|profile| profile.name).unwrap_or_default();
+        self.log(LogLevel::Info, format!("{title} · {detail}"));
+        self.stop_task = Some(self.begin_task(title, detail));
+        self.pending_start = match action {
+            StopAction::SwitchTo(index) => Some(index),
+            StopAction::Pause | StopAction::Unload => None,
+        };
         self.observation_generation = self.observation_generation.wrapping_add(1);
-        if self.demo_mode() {
-            let detail = self
-                .running_profile()
-                .map(|profile| profile.name.clone())
-                .unwrap_or_default();
-            let title = self.lang().task_stop();
-            self.stop_task = Some(self.begin_task(title, detail));
-            self.phase = ServicePhase::Stopping;
-            self.log(LogLevel::Info, "stop requested · demo mode");
-            self.toast(self.lang().toast_stopped());
-            self.pending_start = pending;
-            return self.service_task(ServicePhase::Stopped, 600);
-        }
-        let Some(cli) = self.cli.clone() else {
-            return Task::none();
-        };
-        let Some(profile) = self.runtime_profile().cloned() else {
-            self.phase = ServicePhase::Stopped;
-            return Task::none();
-        };
-        let title = self.lang().task_stop();
-        self.stop_task = Some(self.begin_task(title, profile.name.clone()));
-        self.pending_start = pending;
         self.phase = ServicePhase::Stopping;
-        self.log(
-            LogLevel::Info,
-            format!("stop requested · {}", profile.cli_profile),
-        );
-        self.toast(self.lang().toast_stopped());
         self.service_api_url = None;
-        let options = self.run_options();
-        let owner = self.service_owner.clone();
-        let instance = self.service_instance.clone();
-        Task::perform(
-            async move {
-                let value = cli
-                    .runtime_stop(
-                        &profile.cli_profile,
-                        (!owner.is_empty()).then_some(owner.as_str()),
-                        (!instance.is_empty()).then_some(instance.as_str()),
-                        &options,
-                    )
-                    .await
-                    .map_err(|error| error.message)?;
-                let info = service::parse_runtime(&value);
-                if value.get("ok").and_then(serde_json::Value::as_bool) == Some(false)
-                    && info.state != "stopped"
-                {
-                    return Err(info.error.unwrap_or_else(|| "停止失败".to_owned()));
-                }
-                Ok(info)
-            },
-            Message::ServiceStopped,
-        )
+        task
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -2020,7 +1965,7 @@ impl App {
             }
 
             Message::ServiceAction => match self.phase {
-                ServicePhase::Ready | ServicePhase::Unready => self.stop_now(None),
+                ServicePhase::Ready | ServicePhase::Unready => self.stop_now(StopAction::Pause),
                 ServicePhase::Stopped | ServicePhase::NotConfigured | ServicePhase::Unknown => {
                     if let Some((index, _)) = self.quick_start_profile() {
                         self.begin_start(index)
@@ -2032,7 +1977,7 @@ impl App {
             },
             Message::ToggleSelected => {
                 if self.phase.is_ready() && self.service_profile == Some(self.selected) {
-                    return self.stop_now(None);
+                    return self.stop_now(StopAction::Pause);
                 }
                 if matches!(
                     self.phase,
@@ -2048,7 +1993,7 @@ impl App {
                 self.start_now(profile)
             }
             Message::RestartService => {
-                if !self.phase.is_ready() || self.unloading() {
+                if !self.phase.is_ready() {
                     return Task::none();
                 }
                 let Some(index) = self.service_profile else {
@@ -2129,65 +2074,12 @@ impl App {
                     },
                 )
             }
-            Message::UnloadModel => {
-                if self.unload_task.is_some() {
-                    return Task::none();
-                }
-                let Some(url) = self
-                    .service_api_url
-                    .clone()
-                    .filter(|_| self.phase.is_ready())
-                else {
-                    self.toast(self.lang().label_unknown());
-                    return Task::none();
-                };
-                let key = self.service_api_key.clone();
-                let detail = self
-                    .service_profile
-                    .and_then(|index| self.profiles.get(index))
-                    .map(|profile| profile.name.clone())
-                    .unwrap_or_default();
-                let title = self.lang().task_unload();
-                self.unload_task = Some(self.begin_task(title, detail));
-                self.log(LogLevel::Info, "unload requested");
-                Task::perform(
-                    async move { telemetry::unload(&url, &key).await },
-                    Message::Unloaded,
-                )
-            }
-            Message::Unloaded(result) => {
-                match result {
-                    Ok(()) => {
-                        let detail = self.lang().task_unloaded_detail().to_owned();
-                        let id = self.unload_task.take();
-                        self.finish_task(id, true, detail);
-                        if self.phase.is_ready() {
-                            self.reset_metrics();
-                            self.phase = ServicePhase::Unready;
-                            self.scenario = Scenario::Loading;
-                        }
-                        self.toast(self.lang().action_unload());
-                        self.log(LogLevel::Ok, "model unloaded · instance still owned");
-                    }
-                    Err(error) => {
-                        let id = self.unload_task.take();
-                        self.finish_task(id, false, error.clone());
-                        self.toast(error.clone());
-                        self.log(LogLevel::Warn, format!("unload failed · {error}"));
-                    }
-                }
-                Task::none()
-            }
+            Message::UnloadModel => self.stop_now(StopAction::Unload),
             Message::ServiceStarted { profile, result } => {
+                let id = self.start_task.take();
+                self.finish_task(id);
                 match result {
                     Ok(info) => {
-                        let detail = self
-                            .profiles
-                            .get(profile)
-                            .map(|item| item.name.clone())
-                            .unwrap_or_default();
-                        let id = self.start_task.take();
-                        self.finish_task(id, true, detail);
                         self.service_profile = Some(profile);
                         self.last_started_profile_id =
                             self.profiles.get(profile).map(|item| item.id);
@@ -2230,8 +2122,6 @@ impl App {
                         );
                     }
                     Err(error) => {
-                        let id = self.start_task.take();
-                        self.finish_task(id, false, error.clone());
                         self.phase = ServicePhase::Stopped;
                         self.scenario = Scenario::Stopped;
                         self.service_api_url = None;
@@ -2249,41 +2139,43 @@ impl App {
                 }
                 self.poll_telemetry(true)
             }
-            Message::ServiceStopped(result) => match result {
-                Ok(info) => {
-                    let detail = self.lang().task_stopped_detail().to_owned();
-                    let id = self.stop_task.take();
-                    self.finish_task(id, true, detail);
-                    if let Some(error) = info.error {
-                        self.log(LogLevel::Warn, format!("stop result · {error}"));
+            Message::ServiceStopped(result) => {
+                let id = self.stop_task.take();
+                self.finish_task(id);
+                match result {
+                    Ok(info) => {
+                        if let Some(error) = info.error {
+                            self.log(LogLevel::Warn, format!("stop result · {error}"));
+                        }
+                        self.phase = ServicePhase::Stopped;
+                        self.scenario = Scenario::Stopped;
+                        self.service_api_url = None;
+                        self.service_api_key.clear();
+                        self.service_instance.clear();
+                        self.service_owner.clear();
+                        self.service_child_pid = None;
+                        self.service_profile = None;
+                        self.active_profile = None;
+                        self.engine_version.clear();
+                        self.uptime_secs = 0;
+                        self.reset_metrics();
+                        self.toast(self.lang().toast_stopped());
+                        self.log(LogLevel::Info, "service stopped · port released");
+                        if let Some(index) = self.pending_start.take() {
+                            self.start_now(index)
+                        } else {
+                            Task::none()
+                        }
                     }
-                    self.phase = ServicePhase::Stopped;
-                    self.scenario = Scenario::Stopped;
-                    self.service_api_url = None;
-                    self.service_api_key.clear();
-                    self.service_instance.clear();
-                    self.service_owner.clear();
-                    self.service_child_pid = None;
-                    self.active_profile = None;
-                    self.engine_version.clear();
-                    self.reset_metrics();
-                    self.log(LogLevel::Info, "service stopped · port released");
-                    if let Some(index) = self.pending_start.take() {
-                        self.start_now(index)
-                    } else {
+                    Err(error) => {
+                        self.phase = ServicePhase::Unknown;
+                        self.pending_start = None;
+                        self.log(LogLevel::Warn, format!("stop failed · {error}"));
+                        self.toast(format!("{}: {error}", self.lang().toast_stop_failed()));
                         Task::none()
                     }
                 }
-                Err(error) => {
-                    let id = self.stop_task.take();
-                    self.finish_task(id, false, error.clone());
-                    self.phase = ServicePhase::Unknown;
-                    self.pending_start = None;
-                    self.log(LogLevel::Warn, format!("stop failed · {error}"));
-                    self.toast(format!("停止服务失败：{error}"));
-                    Task::none()
-                }
-            },
+            }
             Message::ServiceStatus(generation, result) => {
                 self.status_in_flight = false;
                 if generation != self.observation_generation || self.phase == ServicePhase::Stopping
@@ -2358,18 +2250,13 @@ impl App {
                 Task::none()
             }
             Message::ServiceSettled(target) => {
-                self.phase = target;
                 if target == ServicePhase::Stopped {
-                    let id = self.stop_task.take();
-                    self.finish_task(id, true, String::new());
-                    self.scenario = Scenario::Stopped;
-                    if let Some(index) = self.pending_start.take() {
-                        return self.start_now(index);
-                    }
+                    return self.update(Message::ServiceStopped(Ok(RuntimeInfo::default())));
                 }
+                self.phase = target;
                 if target == ServicePhase::Ready {
                     let id = self.start_task.take();
-                    self.finish_task(id, true, String::new());
+                    self.finish_task(id);
                 }
                 Task::none()
             }
@@ -3076,10 +2963,10 @@ impl App {
                 )
             }
             Message::OperationDone(label, result) => {
+                let id = self.engine_task.take();
+                self.finish_task(id);
                 match result {
                     Ok(value) => {
-                        let id = self.engine_task.take();
-                        self.finish_task(id, true, label.clone());
                         self.log(
                             LogLevel::Ok,
                             format!("{label} · {}", summarize_json(&value)),
@@ -3098,8 +2985,6 @@ impl App {
                         }
                     }
                     Err(error) => {
-                        let id = self.engine_task.take();
-                        self.finish_task(id, false, error.clone());
                         self.pending_portable_engine = None;
                         self.log(LogLevel::Warn, format!("{label} 失败 · {error}"));
                         self.toast(format!("{label} 失败：{error}"));
@@ -3530,13 +3415,6 @@ impl App {
         {
             self.toast = None;
         }
-        // 完成/失败的任务卡片保留 8 秒后自动收起。
-        self.tasks.retain(|task| {
-            task.state == TaskState::Running
-                || task
-                    .ended
-                    .is_some_and(|ended| ended.elapsed() < Duration::from_secs(8))
-        });
         // 设置项只写一个小 JSON；配置草稿与凭据留到显式保存/退出时再写，避免输入时反复阻塞。
         if self.settings_dirty {
             storage::save_settings(&self.settings);

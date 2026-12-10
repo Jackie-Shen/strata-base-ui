@@ -14,9 +14,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Element, Length, Padding};
 
-use crate::app::{
-    App, Dialog, DownloadState, Message, StepState, TaskNotice, TaskProgress, TaskState,
-};
+use crate::app::{App, Dialog, DownloadState, Message, StepState, TaskProgress};
 use crate::i18n::Locale;
 use crate::model::{EngineState, Page, Scope, Tone};
 use crate::{icons, theme};
@@ -24,25 +22,22 @@ use crate::{icons, theme};
 use components::{badge, danger, dot, secondary, small};
 
 pub fn view(app: &App) -> Element<'_, Message> {
-    let workspace = column![
-        page_header(app),
-        if app.tasks.is_empty() {
-            Space::new().into()
-        } else {
-            task_strip(app)
-        },
-        keyed_column![(
-            app.page,
-            scrollable(page(app))
-                .style(theme::scroll)
-                .width(Length::Fill)
-                .height(Length::Fill)
-        )]
-        .width(Length::Fill)
-        .height(Length::Fill),
-    ]
+    let page_content = keyed_column![(
+        app.page,
+        scrollable(page(app))
+            .style(theme::scroll)
+            .width(Length::Fill)
+            .height(Length::Fill)
+    )]
     .width(Length::Fill)
     .height(Length::Fill);
+    let mut viewport = stack![page_content];
+    if !app.tasks.is_empty() {
+        viewport = viewport.push(task_overlay(app));
+    }
+    let workspace = column![page_header(app), viewport]
+        .width(Length::Fill)
+        .height(Length::Fill);
 
     let shell = column![
         row![sidebar(app), workspace]
@@ -1090,17 +1085,11 @@ fn plan_row<'a>(
     .into()
 }
 
-fn task_strip(app: &App) -> Element<'_, Message> {
+fn task_overlay(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let mut list = row![].spacing(8);
+    let mut list = column![].spacing(8).width(Length::Fixed(316.0));
 
     for task in app.tasks.iter().rev() {
-        let (label, tone, color) = match task.state {
-            TaskState::Running => (lang.task_running(), Tone::Warning, theme::WARNING),
-            TaskState::Done => (lang.task_done(), Tone::Success, theme::SUCCESS),
-            TaskState::Failed => (lang.task_failed(), Tone::Danger, theme::DANGER),
-        };
-
         let mut card = column![
             row![
                 text(&task.title)
@@ -1108,7 +1097,7 @@ fn task_strip(app: &App) -> Element<'_, Message> {
                     .font(crate::fonts::semibold())
                     .color(theme::TEXT),
                 Space::new().width(Length::Fill),
-                badge(label, tone),
+                badge(lang.task_running(), Tone::Warning),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -1126,70 +1115,45 @@ fn task_strip(app: &App) -> Element<'_, Message> {
         ]
         .spacing(5);
 
-        if task.state == TaskState::Running {
-            match task.progress {
-                Some(progress) => {
-                    if progress.total_bytes > 0 && !progress.verifying {
-                        card = card.push(
-                            progress_bar(0.0..=100.0, progress.percent.clamp(0.0, 100.0))
-                                .girth(Length::Fixed(5.0))
-                                .style(theme::bar(color)),
-                        );
-                    }
-                    if let Some(detail) = progress_text(&lang, &progress) {
-                        card = card.push(
-                            text(detail)
-                                .size(10.0)
-                                .font(crate::fonts::mono())
-                                .color(theme::SOFT),
-                        );
-                    }
-                }
-                None => {}
+        if let Some(progress) = task.progress {
+            if progress.total_bytes > 0 && !progress.verifying {
+                card = card.push(
+                    progress_bar(0.0..=100.0, progress.percent.clamp(0.0, 100.0))
+                        .girth(Length::Fixed(5.0))
+                        .style(theme::bar(theme::WARNING)),
+                );
             }
+            if let Some(detail) = progress_text(&lang, &progress) {
+                card = card.push(
+                    text(detail)
+                        .size(10.0)
+                        .font(crate::fonts::mono())
+                        .color(theme::SOFT),
+                );
+            }
+        } else if task.title == lang.task_start() {
+            card = card.push(text(lang.task_start_hint()).size(10).color(theme::SOFT));
         }
 
         card = card.push(
-            row![
-                text(task_elapsed(task))
-                    .size(10.0)
-                    .font(crate::fonts::mono())
-                    .color(theme::SOFT),
-                Space::new().width(Length::Fill),
-                text(
-                    if task.state == TaskState::Running
-                        && task.progress.is_none()
-                        && task.title == lang.task_start()
-                    {
-                        lang.task_start_hint()
-                    } else {
-                        ""
-                    }
-                )
-                .size(10.0)
+            text(task_elapsed(task.started.elapsed()))
+                .size(10)
+                .font(crate::fonts::mono())
                 .color(theme::SOFT),
-            ]
-            .align_y(Alignment::Center),
         );
 
-        list = list.push(
+        list = list.push(opaque(
             container(card)
-                .style(theme::task_card(color))
-                .width(Length::Fixed(316.0))
+                .style(theme::task_card(theme::WARNING))
+                .width(Length::Fill)
                 .padding(Padding::from([10.0, 12.0])),
-        );
+        ));
     }
 
-    let direction = scrollable::Direction::Horizontal(
-        scrollable::Scrollbar::default()
-            .width(5)
-            .scroller_width(5)
-            .spacing(4),
-    );
-    container(scrollable(list).direction(direction).style(theme::scroll))
+    container(list)
         .width(Length::Fill)
         .align_x(Alignment::End)
-        .padding(Padding::from([8.0, 24.0]))
+        .padding(Padding::from([12.0, 24.0]))
         .into()
 }
 
@@ -1227,12 +1191,8 @@ fn progress_text(lang: &crate::i18n::Lang, progress: &TaskProgress) -> Option<St
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-fn task_elapsed(task: &TaskNotice) -> String {
-    let secs = task
-        .ended
-        .unwrap_or_else(std::time::Instant::now)
-        .saturating_duration_since(task.started)
-        .as_secs();
+fn task_elapsed(elapsed: std::time::Duration) -> String {
+    let secs = elapsed.as_secs();
     if secs >= 60 {
         format!("{}m {:02}s", secs / 60, secs % 60)
     } else {
