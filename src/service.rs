@@ -511,12 +511,17 @@ pub fn engine_families(value: &Value) -> Vec<EngineFamily> {
     out
 }
 
-pub fn write_run_config(profile: &Profile) -> Result<PathBuf, String> {
+pub fn write_run_config(profile: &Profile, models_root: Option<&Path>) -> Result<PathBuf, String> {
     let Some(source) = &profile.source_config else {
         return Err("此配置尚未绑定模型运行配置".to_owned());
     };
     let mut config =
         read_config(Path::new(source)).ok_or_else(|| format!("无法读取模型运行配置：{source}"))?;
+    // 上游安装记录里的模型路径是写入时的绝对路径。默认模型目录变更或用户移动过
+    // 模型后，这些路径可能已经失效；启动前按当前模型目录重新定位。
+    if let Some(root) = models_root {
+        repair_model_paths(&mut config, root);
+    }
     let has_vision = has_vision_section(&config);
     let Some(object) = config.as_object_mut() else {
         return Err("模型运行配置不是 JSON 对象".to_owned());
@@ -608,10 +613,12 @@ pub async fn sync_profile(
         });
     }
 
-    let config = write_run_config(profile).map_err(|message| CliError {
-        message,
-        code: None,
-    })?;
+    let config = write_run_config(profile, options.models_dir.as_deref().map(Path::new)).map_err(
+        |message| CliError {
+            message,
+            code: None,
+        },
+    )?;
     let config = config.to_string_lossy().to_string();
 
     let profiles = cli.profiles(options).await?;
@@ -658,6 +665,59 @@ fn read_config(path: &Path) -> Option<Value> {
     let bytes = std::fs::read(path).ok()?;
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
     serde_json::from_slice(bytes).ok()
+}
+
+/// 把运行配置里失效的模型绝对路径重新落到当前模型目录。
+/// 只处理 `args` 和 `vision` 中的路径；仍然存在的路径（包括外部模型目录）保持不动。
+fn repair_model_paths(config: &mut Value, models_root: &Path) {
+    if let Some(args) = config.get_mut("args").and_then(Value::as_array_mut) {
+        for arg in args {
+            repair_path_value(arg, models_root);
+        }
+    }
+    if let Some(vision) = config.get_mut("vision").and_then(Value::as_object_mut) {
+        for key in ["mmproj", "model"] {
+            if let Some(value) = vision.get_mut(key) {
+                repair_path_value(value, models_root);
+            }
+        }
+    }
+}
+
+fn repair_path_value(value: &mut Value, models_root: &Path) {
+    let Some(text) = value.as_str() else {
+        return;
+    };
+    let path = Path::new(text);
+    if path.is_absolute() && !path.exists() {
+        if let Some(suffix) = model_relative_suffix(path) {
+            let candidate = models_root.join(suffix);
+            if candidate.is_file() {
+                *value = Value::from(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+}
+
+/// 取 `…\models\` 之后的部分，用来把旧绝对路径映射到当前模型目录。
+fn model_relative_suffix(path: &Path) -> Option<PathBuf> {
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    for component in path.components().rev() {
+        match component {
+            std::path::Component::Normal(part) => {
+                if part.eq_ignore_ascii_case("models") {
+                    return if parts.is_empty() {
+                        None
+                    } else {
+                        Some(parts.iter().rev().collect())
+                    };
+                }
+                parts.push(part.to_os_string());
+            }
+            _ => break,
+        }
+    }
+    None
 }
 
 fn config_string(config: &Value, key: &str) -> String {
@@ -1203,7 +1263,7 @@ mod tests {
             value: "0.0.0.0".to_owned(),
         });
 
-        let path = write_run_config(&profile).expect("write config");
+        let path = write_run_config(&profile, None).expect("write config");
         let value: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert!(value.get("api_key").is_none());
@@ -1225,5 +1285,62 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&source);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn run_config_rebases_stale_model_paths() {
+        let dir = std::env::temp_dir().join(format!("strata-rebase-{}", std::process::id()));
+        let models = dir.join("cli").join("models");
+        std::fs::create_dir_all(models.join("demo")).unwrap();
+        std::fs::write(models.join("demo").join("trunk.gguf"), b"x").unwrap();
+        std::fs::write(models.join("demo").join("mmproj.gguf"), b"x").unwrap();
+        // 仍然存在的外部路径不应该被改写。
+        let external = dir.join("external");
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(external.join("keep.gguf"), b"x").unwrap();
+
+        let stale = dir.join("old").join("models").join("demo");
+        let source = dir.join("source.json");
+        let source_value = serde_json::json!({
+            "vision": {
+                "mmproj": stale.join("mmproj.gguf").to_string_lossy(),
+                "model": stale.join("trunk.gguf").to_string_lossy()
+            },
+            "args": [
+                "--native",
+                stale.join("trunk.gguf").to_string_lossy(),
+                "--external",
+                external.join("keep.gguf").to_string_lossy()
+            ]
+        });
+        std::fs::write(&source, serde_json::to_vec_pretty(&source_value).unwrap()).unwrap();
+
+        let mut profile = blank_profile(100);
+        profile.cli_profile = "baseui-rebase-test".to_owned();
+        profile.source_config = Some(source.to_string_lossy().into_owned());
+
+        let path = write_run_config(&profile, Some(&models)).expect("write config");
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let trunk = models
+            .join("demo")
+            .join("trunk.gguf")
+            .to_string_lossy()
+            .into_owned();
+        let mmproj = models
+            .join("demo")
+            .join("mmproj.gguf")
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(value["args"][1], serde_json::json!(trunk));
+        assert_eq!(value["vision"]["mmproj"], serde_json::json!(mmproj));
+        assert_eq!(value["vision"]["model"], serde_json::json!(trunk));
+        assert_eq!(
+            value["args"][3],
+            serde_json::json!(external.join("keep.gguf").to_string_lossy())
+        );
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
