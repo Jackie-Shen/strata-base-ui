@@ -5,6 +5,7 @@ use iced::{Alignment, Element, Length};
 
 use crate::app::{App, Message, PathTarget};
 use crate::i18n::Locale;
+use crate::icons;
 use crate::model::{Page, Tone};
 use crate::theme;
 use crate::ui::components::{self, badge, divider, small};
@@ -21,11 +22,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .into()
 }
 
-fn panel_head(title: &str) -> Element<'_, Message> {
-    text(title)
-        .size(17.0)
-        .font(crate::fonts::semibold())
-        .color(theme::TEXT)
+fn panel_head<'a>(kicker: &'a str, title: &'a str) -> Element<'a, Message> {
+    column![components::kicker(kicker), theme::h2(title)]
+        .spacing(2)
         .width(Length::Fill)
         .into()
 }
@@ -60,8 +59,8 @@ fn directories(app: &App) -> Element<'_, Message> {
     container(
         column![
             row![
-                panel_head(lang.dirs_title()),
-                small(lang.check_space(), Message::CheckSpace),
+                panel_head(lang.directories(), lang.dirs_title()),
+                components::small_icon(icons::CHECK, lang.check_space(), Message::CheckSpace),
             ]
             .align_y(Alignment::Center),
             divider(),
@@ -110,7 +109,7 @@ fn desktop(app: &App) -> Element<'_, Message> {
 
     container(
         column![
-            panel_head(lang.desktop_startup()),
+            panel_head(lang.windows_integration(), lang.desktop_startup()),
             divider(),
             autostart,
             divider(),
@@ -150,7 +149,7 @@ fn maintenance(app: &App) -> Element<'_, Message> {
     container(
         column![
             row![
-                panel_head(lang.updates_title()),
+                panel_head(lang.maintenance(), lang.updates_title()),
                 badge(lang.independent_channel(), Tone::Neutral),
             ]
             .align_y(Alignment::Start),
@@ -159,7 +158,8 @@ fn maintenance(app: &App) -> Element<'_, Message> {
                 cli_title,
                 lang.cli_hint(),
                 row![
-                    components::small_maybe(
+                    components::small_icon_maybe(
+                        icons::REFRESH,
                         if app.checking_updates {
                             lang.checking_updates()
                         } else {
@@ -168,7 +168,8 @@ fn maintenance(app: &App) -> Element<'_, Message> {
                         (!app.engine_busy && !app.checking_updates)
                             .then_some(Message::CheckUpdates),
                     ),
-                    small(
+                    components::small_icon(
+                        icons::CLOCK,
                         lang.action_history(),
                         Message::HistoryAction("cli-history".into())
                     ),
@@ -179,7 +180,8 @@ fn maintenance(app: &App) -> Element<'_, Message> {
             maintenance_row(
                 app_title,
                 lang.desktop_hint(),
-                small(
+                components::small_icon(
+                    icons::EXTERNAL,
                     lang.action_check_app(),
                     Message::HistoryAction("app-update".into())
                 ),
@@ -249,7 +251,7 @@ fn advanced(app: &App) -> Element<'_, Message> {
 
     container(
         column![
-            panel_head(lang.advanced_title()),
+            panel_head(lang.advanced(), lang.advanced_title()),
             divider(),
             source,
             text(lang.update_source_hint())

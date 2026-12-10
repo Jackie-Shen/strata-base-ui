@@ -2,12 +2,15 @@
 
 use std::{cell::Cell, collections::VecDeque};
 
-use iced::widget::canvas::{self, Action, Cache, Event, Frame, Geometry, Path, Stroke, Text};
+use iced::widget::canvas::{
+    self, Action, Cache, Event, Frame, Geometry, LineCap, LineJoin, Path, Stroke, Text, gradient,
+};
 use iced::{Color, Point, Rectangle, Renderer, Theme};
 
 use crate::theme;
 
-const GRID: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.045);
+const GRID: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.05);
+const BASELINE: Color = Color::from_rgba(1.0, 1.0, 1.0, 0.10);
 
 pub struct ThroughputChart<'a> {
     pub decode: &'a VecDeque<f32>,
@@ -88,7 +91,9 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart<'
                 let y = bounds.height * i as f32 / 4.0;
                 frame.stroke(
                     &Path::line(Point::new(0.0, y), Point::new(bounds.width, y)),
-                    Stroke::default().with_color(GRID).with_width(1.0),
+                    Stroke::default()
+                        .with_color(if i == 4 { BASELINE } else { GRID })
+                        .with_width(1.0),
                 );
             }
             if self.live {
@@ -129,14 +134,14 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart<'
                     Point::new(cursor_x, pad_y + height),
                 ),
                 Stroke::default()
-                    .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.35))
+                    .with_color(Color::from_rgba(1.0, 1.0, 1.0, 0.28))
                     .with_width(1.0),
             );
-            if let Some(point) = decode_point {
-                frame.fill(&Path::circle(point, 2.6), theme::ACCENT);
-            }
-            if let Some(point) = prefill_point {
-                frame.fill(&Path::circle(point, 2.6), theme::BLUE);
+            for (point, color) in [(decode_point, theme::ACCENT), (prefill_point, theme::BLUE)] {
+                if let Some(point) = point {
+                    frame.fill(&Path::circle(point, 5.5), Color { a: 0.22, ..color });
+                    frame.fill(&Path::circle(point, 2.8), color);
+                }
             }
 
             let decode = self.decode.get(index).copied();
@@ -150,14 +155,7 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart<'
                 (None, Some(prefill)) => format!("{} {prefill:.0} tok/s", self.prefill_label),
                 (None, None) => String::new(),
             };
-            frame.fill_text(Text {
-                content: label,
-                position: Point::new(8.0, 4.0),
-                color: theme::MUTED,
-                size: 10.0.into(),
-                font: crate::fonts::mono(),
-                ..Text::default()
-            });
+            draw_tooltip(&mut frame, &label, cursor_x, bounds.width);
             return vec![background, frame.into_geometry()];
         }
 
@@ -176,6 +174,53 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for ThroughputChart<'
             iced::mouse::Interaction::default()
         }
     }
+}
+
+/// 悬停读数：跟随十字线的小浮层，靠近右缘时自动翻到左侧。
+fn draw_tooltip(frame: &mut Frame<Renderer>, label: &str, cursor_x: f32, bounds_width: f32) {
+    if label.is_empty() {
+        return;
+    }
+
+    let size = 10.0_f32;
+    let text_width: f32 = label
+        .chars()
+        .map(|ch| if ch.is_ascii() { size * 0.6 } else { size })
+        .sum();
+    let box_width = text_width + 16.0;
+    let box_height = 20.0;
+    let x = if cursor_x + 10.0 + box_width > bounds_width {
+        (cursor_x - 10.0 - box_width).max(0.0)
+    } else {
+        cursor_x + 10.0
+    };
+
+    frame.fill(
+        &Path::rounded_rectangle(
+            Point::new(x, 0.0),
+            iced::Size::new(box_width, box_height),
+            6.0.into(),
+        ),
+        Color::from_rgba(0.10, 0.14, 0.17, 0.92),
+    );
+    frame.stroke(
+        &Path::rounded_rectangle(
+            Point::new(x, 0.0),
+            iced::Size::new(box_width, box_height),
+            6.0.into(),
+        ),
+        Stroke::default()
+            .with_color(Color::from_rgb8(0x3D, 0x4C, 0x59))
+            .with_width(1.0),
+    );
+    frame.fill_text(Text {
+        content: label.to_owned(),
+        position: Point::new(x + 8.0, 4.0),
+        color: theme::TEXT,
+        size: size.into(),
+        font: crate::fonts::mono(),
+        ..Text::default()
+    });
 }
 
 fn sample_point(
@@ -233,7 +278,13 @@ fn draw_series(
             builder.line_to(Point::new(points[points.len() - 1].x, baseline));
             builder.close();
         });
-        frame.fill(&area, Color { a: 0.13, ..color });
+        // 面积自上而下淡出：只提示趋势，不抢线条的读数。
+        frame.fill(
+            &area,
+            gradient::Linear::new(Point::new(0.0, pad_y), Point::new(0.0, baseline))
+                .add_stop(0.0, Color { a: 0.24, ..color })
+                .add_stop(1.0, Color { a: 0.0, ..color }),
+        );
     }
 
     let path = Path::new(|builder| {
@@ -246,9 +297,17 @@ fn draw_series(
         }
     });
 
-    frame.stroke(&path, Stroke::default().with_color(color).with_width(1.7));
+    frame.stroke(
+        &path,
+        Stroke::default()
+            .with_color(color)
+            .with_width(1.8)
+            .with_line_cap(LineCap::Round)
+            .with_line_join(LineJoin::Round),
+    );
     if let Some(last) = points.last() {
-        frame.fill(&Path::circle(*last, 2.4), color);
+        frame.fill(&Path::circle(*last, 5.0), Color { a: 0.22, ..color });
+        frame.fill(&Path::circle(*last, 2.5), color);
     }
 }
 
@@ -283,7 +342,7 @@ impl canvas::Program<crate::app::Message, Theme, Renderer> for MarqueeBar {
         let mut frame = Frame::new(renderer, bounds.size());
         frame.fill(
             &Path::rounded_rectangle(Point::new(0.0, 0.0), iced::Size::new(width, height), radius),
-            Color::from_rgb8(0x2D, 0x3A, 0x45),
+            theme::TRACK,
         );
         frame.fill(
             &Path::rounded_rectangle(Point::new(x, 0.0), iced::Size::new(span, height), radius),

@@ -4,9 +4,10 @@ use iced::widget::{Space, column, container, rich_text, row, scrollable, span, t
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
+use crate::icons;
 use crate::model::{LogLevel, ServicePhase, Tone, fmt_duration};
 use crate::theme;
-use crate::ui::components::{badge, divider};
+use crate::ui::components::{self, badge, divider};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let diagnostics: Element<'_, Message> = if app.settings.window_width < 1000.0 {
@@ -36,18 +37,12 @@ fn cli_panel(app: &App) -> Element<'_, Message> {
     container(
         column![
             row![
-                text("RUNTIME")
-                    .size(9.5)
-                    .font(crate::fonts::mono())
-                    .color(theme::SOFT),
+                components::kicker("RUNTIME"),
                 Space::new().width(Length::Fill),
-                badge(state, tone),
+                components::status_badge(state, tone),
             ]
             .align_y(Alignment::Center),
-            text(lang.cli_status())
-                .size(17.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
+            theme::h2(lang.cli_status()),
             divider(),
             status_row(
                 lang.cli_version(),
@@ -87,18 +82,12 @@ fn model_panel(app: &App) -> Element<'_, Message> {
     container(
         column![
             row![
-                text("MODEL")
-                    .size(9.5)
-                    .font(crate::fonts::mono())
-                    .color(theme::SOFT),
+                components::kicker("MODEL"),
                 Space::new().width(Length::Fill),
-                badge(phase, phase_tone),
+                components::status_badge(phase, phase_tone),
             ]
             .align_y(Alignment::Center),
-            text(lang.model_status())
-                .size(17.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
+            theme::h2(lang.model_status()),
             divider(),
             status_row(lang.model_config(), &profile.name),
             status_row(
@@ -195,17 +184,17 @@ fn console(app: &App) -> Element<'_, Message> {
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph);
 
     let head = row![
-        text(lang.console_title())
-            .size(17.0)
-            .font(crate::fonts::semibold())
-            .color(theme::TEXT),
+        components::icon(icons::TERMINAL, 16.0, theme::MUTED),
+        theme::h2(lang.console_title()),
         badge(lang.live_logs(), Tone::Neutral),
         Space::new().width(Length::Fill),
-        super::components::small_maybe(
+        components::small_icon_maybe(
+            icons::COPY,
             lang.action_copy(),
             (!app.logs.is_empty()).then_some(Message::CopyLogs)
         ),
-        super::components::small_maybe(
+        components::small_icon_maybe(
+            icons::TRASH,
             lang.action_clear(),
             (!app.logs.is_empty()).then_some(Message::ClearLogs)
         ),
@@ -224,12 +213,16 @@ fn console(app: &App) -> Element<'_, Message> {
                 })
                 .padding(Padding::from([10.0, 16.0]))
                 .width(Length::Fill),
-            scrollable(container(lines).padding(Padding::from([10.0, 16.0])))
-                .style(theme::scroll)
-                .anchor_bottom()
-                .height(Length::Fixed(
-                    (app.settings.window_height - 418.0).clamp(200.0, 640.0)
-                )),
+            scrollable(
+                container(lines)
+                    .style(theme::console)
+                    .padding(Padding::from([12.0, 16.0]))
+            )
+            .style(theme::scroll)
+            .anchor_bottom()
+            .height(Length::Fixed(
+                (app.settings.window_height - 418.0).clamp(200.0, 640.0)
+            )),
         ]
         .spacing(0),
     )

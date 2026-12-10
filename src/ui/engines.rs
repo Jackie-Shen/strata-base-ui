@@ -4,9 +4,10 @@ use iced::widget::{Space, column, container, row, text};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message, PathTarget};
+use crate::icons;
 use crate::model::{EngineFamily, EngineState, EngineVersion, Tone};
 use crate::theme;
-use crate::ui::components::{self, badge, divider, small};
+use crate::ui::components::{self, badge, divider};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
@@ -24,10 +25,17 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
     if app.engines.is_empty() {
         body = body.push(
-            container(text(lang.engine_empty()).size(12.0).color(theme::SOFT))
-                .style(theme::panel)
-                .padding(18)
-                .width(Length::Fill),
+            container(
+                column![
+                    components::icon(icons::CHIP, 22.0, theme::SOFT),
+                    text(lang.engine_empty()).size(12.0).color(theme::SOFT),
+                ]
+                .spacing(10),
+            )
+            .style(theme::panel)
+            .padding(26)
+            .width(Length::Fill)
+            .center_x(Length::Fill),
         );
     }
 
@@ -38,10 +46,7 @@ fn directory_panel(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
 
     let head = column![
-        text(lang.engine_directory())
-            .size(17.0)
-            .font(crate::fonts::semibold())
-            .color(theme::TEXT),
+        theme::h2(lang.engine_directory()),
         text(lang.engine_dir_hint()).size(11.0).color(theme::MUTED),
     ]
     .spacing(2)
@@ -74,21 +79,21 @@ fn family_card<'a>(app: &App, family: &'a EngineFamily) -> Element<'a, Message> 
 
     let mut head_actions = row![].spacing(7).align_y(Alignment::Center);
     if let Some(value) = &family.badge {
-        head_actions = head_actions.push(badge(value.clone(), Tone::Success));
+        head_actions = head_actions.push(components::status_badge(value.clone(), Tone::Success));
     }
     if family
         .versions
         .iter()
         .any(|version| version.state == EngineState::Update)
     {
-        head_actions = head_actions.push(badge(lang.label_update_available(), Tone::Warning));
+        head_actions = head_actions.push(components::status_badge(
+            lang.label_update_available(),
+            Tone::Warning,
+        ));
     }
     let head = row![
         column![
-            text(family_name)
-                .size(17.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
+            theme::h2(family_name),
             text(&family.component)
                 .size(11)
                 .font(crate::fonts::mono())
@@ -176,27 +181,31 @@ fn version_row<'a>(app: &App, shared: bool, version: &'a EngineVersion) -> Eleme
 
     let actions: Element<'a, Message> = match version.state {
         EngineState::Update => row![
-            small(
+            components::small(
                 lang.view_plan(),
                 Message::OpenDialog(crate::app::Dialog::UpdatePlan)
             ),
-            components::primary_maybe(
+            components::primary_icon_maybe(
+                icons::DOWNLOAD,
                 lang.download_install(),
                 (!app.engine_busy).then_some(Message::InstallUpdate),
             ),
         ]
         .spacing(6)
         .into(),
-        EngineState::Active => components::small_maybe(
+        EngineState::Active => components::small_icon_maybe(
+            icons::SHIELD,
             lang.verify_files(),
             (!app.engine_busy).then(|| Message::VerifyEngine(version.raw.clone())),
         ),
         EngineState::Retained => row![
-            components::small_maybe(
+            components::small_icon_maybe(
+                icons::RESTART,
                 lang.rollback_to(),
                 (!app.engine_busy).then(|| Message::UseEngine(version.raw.clone(), shared)),
             ),
-            components::small_maybe(
+            components::small_icon_maybe(
+                icons::TRASH,
                 lang.delete_old(),
                 (!app.engine_busy).then(|| Message::RequestRemoveEngine(version.raw.clone())),
             ),

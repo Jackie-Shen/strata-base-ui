@@ -1,14 +1,15 @@
 //! 概览：本机服务条 + 合并后的运行指标卡。
 
-use iced::widget::{Space, canvas, column, container, pick_list, progress_bar, row, text};
-use iced::{Alignment, Element, Length};
+use iced::widget::{Space, canvas, column, container, pick_list, progress_bar, row, stack, text};
+use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Message};
 use crate::i18n::Lang;
+use crate::icons;
 use crate::model::*;
 use crate::theme;
 use crate::ui::chart::{SparkChart, ThroughputChart};
-use crate::ui::components::{self, badge, divider, dot, primary_maybe, secondary_maybe};
+use crate::ui::components::{self, badge, divider, primary_icon_maybe, secondary_icon_maybe};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let readings: Element<'_, Message> = if app.settings.window_width < 1020.0 {
@@ -29,7 +30,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
 pub(super) fn header_action(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
     if app.cli.is_some() {
-        return components::small_maybe(
+        return components::small_icon_maybe(
+            icons::REFRESH,
             lang.action_refresh(),
             (!app.engine_busy).then_some(Message::RefreshEngines),
         );
@@ -56,6 +58,7 @@ pub(super) fn header_action(app: &App) -> Element<'_, Message> {
     .text_size(12)
     .padding([5, 8])
     .style(theme::pick)
+    .menu_style(theme::pick_menu)
     .width(Length::Fixed(150.0))
     .into()
 }
@@ -145,43 +148,54 @@ fn service_strip(app: &App) -> Element<'_, Message> {
                 .size(12.0)
                 .font(crate::fonts::mono())
                 .color(theme::TEXT),
-            components::small_maybe(lang.action_copy(), ready.then(|| Message::CopyBaseUrl)),
+            components::icon_button(icons::COPY, lang.action_copy(), Message::CopyBaseUrl),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(Alignment::Center),
     )
-    .style(theme::readout)
-    .padding(iced::Padding {
-        top: 4.0,
-        right: 6.0,
-        bottom: 4.0,
-        left: 9.0,
+    .style(theme::endpoint)
+    .padding(Padding {
+        top: 2.0,
+        right: 4.0,
+        bottom: 2.0,
+        left: 10.0,
     });
 
-    let connect = secondary_maybe(
+    let connect = secondary_icon_maybe(
+        icons::LINK,
         lang.action_connect(),
         ready.then_some(Message::OpenDialog(crate::app::Dialog::Connect)),
     );
 
     let action = match app.phase {
-        ServicePhase::Ready | ServicePhase::Unready => {
-            components::danger(lang.action_pause(), Message::ServiceAction)
-        }
-        ServicePhase::External => primary_maybe(lang.action_start(), None),
-        ServicePhase::Starting | ServicePhase::Stopping => primary_maybe(lang.action_start(), None),
-        _ => primary_maybe(
-            if quick_start.is_some() {
-                lang.action_start()
-            } else {
-                lang.nav_models()
-            },
+        ServicePhase::Ready | ServicePhase::Unready => components::danger_icon_maybe(
+            icons::STOP,
+            lang.action_pause(),
             Some(Message::ServiceAction),
         ),
+        ServicePhase::External | ServicePhase::Starting | ServicePhase::Stopping => {
+            primary_icon_maybe(icons::PLAY, lang.action_start(), None)
+        }
+        _ => {
+            if quick_start.is_some() {
+                primary_icon_maybe(
+                    icons::PLAY,
+                    lang.action_start(),
+                    Some(Message::ServiceAction),
+                )
+            } else {
+                primary_icon_maybe(
+                    icons::ARROW_RIGHT,
+                    lang.nav_models(),
+                    Some(Message::ServiceAction),
+                )
+            }
+        }
     };
 
     let main = row![
         row![
-            dot(components::tone_color(tone)),
+            components::status_dot(tone),
             column![
                 text(title)
                     .size(19.0)
@@ -318,6 +332,25 @@ fn throughput_card(app: &App) -> Element<'_, Message> {
         160.0
     }));
 
+    // 没有有效样本时给出原因，而不是一张空网格。
+    let chart: Element<'_, Message> = if ready {
+        chart.into()
+    } else {
+        stack![
+            chart,
+            container(
+                text(lang.sample_unavailable())
+                    .size(11.5)
+                    .color(theme::SOFT)
+            )
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+        ]
+        .into()
+    };
+
     let head = row![
         text(lang.throughput_title())
             .size(15.0)
@@ -350,7 +383,20 @@ fn throughput_card(app: &App) -> Element<'_, Message> {
     .spacing(16)
     .align_y(Alignment::Center);
 
-    container(column![head, legend, chart,].spacing(9))
+    let foot = row![
+        text(lang.last_60())
+            .size(10.0)
+            .font(crate::fonts::mono())
+            .color(theme::SOFT),
+        Space::new().width(Length::Fill),
+        text(lang.now())
+            .size(10.0)
+            .font(crate::fonts::mono())
+            .color(theme::SOFT),
+    ]
+    .align_y(Alignment::Center);
+
+    container(column![head, legend, chart, foot].spacing(9))
         .style(theme::readout)
         .padding(12)
         .width(Length::FillPortion(3))
@@ -359,27 +405,47 @@ fn throughput_card(app: &App) -> Element<'_, Message> {
 
 fn metrics_panel<'a>(app: &'a App, readings: Element<'a, Message>) -> Element<'a, Message> {
     let lang = app.lang();
-    let phase = if app.phase == ServicePhase::Ready {
+    let ready = app.phase == ServicePhase::Ready;
+    let (phase, sample) = if ready {
         if app.telemetry_fresh() {
-            badge(lang.telemetry_live(), Tone::Success)
+            (
+                components::status_badge(lang.telemetry_live(), Tone::Success),
+                lang.sample_hz(),
+            )
         } else if app.last_telemetry_sample.is_some() {
-            badge(lang.label_stale(), Tone::Warning)
+            (
+                components::status_badge(lang.label_stale(), Tone::Warning),
+                lang.sample_hz(),
+            )
         } else {
-            badge(lang.label_unknown(), Tone::Neutral)
+            (
+                components::status_badge(lang.label_unknown(), Tone::Neutral),
+                lang.sample_hz(),
+            )
         }
     } else {
-        badge(lang.label_local_hardware(), Tone::Neutral)
+        (
+            components::status_badge(lang.label_local_hardware(), Tone::Neutral),
+            lang.sample_hz_local(),
+        )
     };
+
     components::panel(
         column![
             row![
-                text(lang.runtime_metrics())
-                    .size(17)
-                    .font(crate::fonts::semibold())
-                    .color(theme::TEXT)
-                    .width(Length::Fill),
+                column![
+                    components::kicker(lang.telemetry()),
+                    text(lang.runtime_metrics())
+                        .size(17)
+                        .font(crate::fonts::semibold())
+                        .color(theme::TEXT),
+                ]
+                .spacing(2)
+                .width(Length::Fill),
+                text(sample).size(10.5).color(theme::SOFT),
                 phase,
             ]
+            .spacing(10)
             .align_y(Alignment::Center),
             readings,
             divider(),
@@ -450,6 +516,7 @@ fn session_stats(app: &App) -> Element<'_, Message> {
             },
             None
         ),
+        vertical(),
         stat(
             lang.stat_total(),
             if ready {
@@ -459,6 +526,7 @@ fn session_stats(app: &App) -> Element<'_, Message> {
             },
             None
         ),
+        vertical(),
         stat(
             lang.stat_input(),
             if ready {
@@ -468,6 +536,7 @@ fn session_stats(app: &App) -> Element<'_, Message> {
             },
             None
         ),
+        vertical(),
         stat(
             lang.stat_output(),
             if ready {
@@ -477,6 +546,7 @@ fn session_stats(app: &App) -> Element<'_, Message> {
             },
             None
         ),
+        vertical(),
         stat(lang.stat_cache(), cache_value, cache_rate),
     ]
     .spacing(0)
@@ -504,6 +574,7 @@ fn stat<'a>(label: &'a str, value: String, extra: Option<String>) -> Element<'a,
     ]
     .spacing(2)
     .width(Length::Fill)
+    .padding(Padding::from([0.0, 12.0]))
     .into()
 }
 
@@ -521,6 +592,7 @@ fn memory_card(app: &App) -> Element<'_, Message> {
         metrics.ram_used,
         metrics.ram_total,
         ram_pct,
+        theme::BLUE_DIM,
         theme::BLUE,
         metrics.ram_total > 0.0 && (!app.phase.is_ready() || app.telemetry_fresh()),
         lang.used_suffix(),
@@ -533,7 +605,8 @@ fn memory_card(app: &App) -> Element<'_, Message> {
         metrics.vram_used,
         metrics.vram_total,
         vram_pct,
-        theme::ACCENT,
+        iced::Color::from_rgb8(0x3E, 0x9C, 0x7E),
+        iced::Color::from_rgb8(0x8F, 0xE8, 0xC0),
         service_ready && metrics.vram_total > 0.0,
         lang.used_suffix(),
         lang.total_capacity(),
@@ -603,7 +676,8 @@ fn memory_row<'a>(
     used: f32,
     total: f32,
     pct: f32,
-    color: iced::Color,
+    color_from: iced::Color,
+    color_to: iced::Color,
     used_known: bool,
     used_label: &'a str,
     total_label: &'a str,
@@ -639,8 +713,8 @@ fn memory_row<'a>(
         ]
         .align_y(Alignment::Center),
         progress_bar(0.0..=total.max(0.1), if used_known { used } else { 0.0 },)
-            .girth(Length::Fixed(5.0))
-            .style(theme::bar(color)),
+            .girth(Length::Fixed(6.0))
+            .style(theme::bar_gradient(color_from, color_to)),
         text(if used_known {
             format!("{pct:.0}% {used_label}")
         } else if has_total {

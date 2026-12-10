@@ -19,7 +19,7 @@ use crate::i18n::Locale;
 use crate::model::{EngineState, Page, Scope, Tone};
 use crate::{icons, theme};
 
-use components::{badge, danger, dot, secondary, small};
+use components::{badge, dot, secondary, small};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let page_content = keyed_column![(
@@ -40,9 +40,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .height(Length::Fill);
 
     let shell = column![
-        row![sidebar(app), workspace]
-            .width(Length::Fill)
-            .height(Length::Fill),
+        row![
+            sidebar(app),
+            container(Space::new())
+                .width(Length::Fixed(1.0))
+                .height(Length::Fill)
+                .style(theme::hairline),
+            workspace
+        ]
+        .width(Length::Fill)
+        .height(Length::Fill),
         status_bar(app),
     ]
     .width(Length::Fill)
@@ -82,32 +89,45 @@ fn page(app: &App) -> Element<'_, Message> {
 
 fn page_header(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let (title, description) = match app.page {
-        Page::Overview => (lang.overview_title(), None),
-        Page::Models => (lang.models_title(), Some(lang.models_desc())),
-        Page::Engines => (lang.engines_title(), Some(lang.engines_desc())),
-        Page::Settings => (lang.settings_title(), Some(lang.settings_desc())),
-        Page::Logs => (lang.logs_title(), Some(lang.logs_desc())),
+    let (eyebrow, title, description) = match app.page {
+        Page::Overview => (lang.overview_eyebrow(), lang.overview_title(), None),
+        Page::Models => (
+            lang.models_eyebrow(),
+            lang.models_title(),
+            Some(lang.models_desc()),
+        ),
+        Page::Engines => (
+            lang.engines_eyebrow(),
+            lang.engines_title(),
+            Some(lang.engines_desc()),
+        ),
+        Page::Settings => (
+            lang.settings_eyebrow(),
+            lang.settings_title(),
+            Some(lang.settings_desc()),
+        ),
+        Page::Logs => (
+            lang.logs_eyebrow(),
+            lang.logs_title(),
+            Some(lang.logs_desc()),
+        ),
     };
-    let mut heading = column![
-        text(title)
-            .size(26)
-            .font(crate::fonts::semibold())
-            .color(theme::TEXT)
-    ]
-    .spacing(4)
-    .width(Length::Fill);
+    let mut heading = column![components::kicker(eyebrow), theme::h1(title)]
+        .spacing(3)
+        .width(Length::Fill);
     if let Some(description) = description {
         heading = heading.push(text(description).size(12).color(theme::MUTED));
     }
 
     let actions = match app.page {
         Page::Overview => Some(overview::header_action(app)),
-        Page::Models => Some(components::small_maybe(
+        Page::Models => Some(components::small_icon_maybe(
+            icons::REFRESH,
             lang.action_refresh(),
             (!app.engine_busy).then_some(Message::RefreshEngines),
         )),
-        Page::Engines => Some(components::small_maybe(
+        Page::Engines => Some(components::small_icon_maybe(
+            icons::REFRESH,
             if app.checking_updates {
                 lang.checking_updates()
             } else {
@@ -126,7 +146,7 @@ fn page_header(app: &App) -> Element<'_, Message> {
         header = header.push(actions);
     }
     column![
-        container(header).padding(Padding::from([16.0, 24.0])),
+        container(header).padding(Padding::from([14.0, 24.0])),
         components::divider(),
     ]
     .into()
@@ -251,11 +271,35 @@ fn nav_item<'a>(app: &App, page: Page) -> Element<'a, Message> {
     };
     let active = app.page == page;
 
-    button(
+    // 选中态除了底色和文字，再加一条左侧指示条；图标随状态着色。
+    let indicator = container(Space::new())
+        .width(Length::Fixed(3.0))
+        .height(Length::Fixed(16.0))
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(if active {
+                theme::ACCENT
+            } else {
+                iced::Color::TRANSPARENT
+            })),
+            border: iced::Border {
+                radius: 2.0.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        });
+
+    let content = row![
+        indicator,
         row![
-            iced::widget::svg(iced::widget::svg::Handle::from_memory(page.icon()))
-                .width(Length::Fixed(17.0))
-                .height(Length::Fixed(17.0)),
+            components::icon(
+                page.icon(),
+                17.0,
+                if active {
+                    iced::Color::from_rgb8(0x7F, 0xE3, 0xBC)
+                } else {
+                    iced::Color::from_rgb8(0xA9, 0xB8, 0xC3)
+                },
+            ),
             text(label).size(13.0).color(if active {
                 iced::Color::from_rgb8(0xCB, 0xF7, 0xE2)
             } else {
@@ -264,12 +308,16 @@ fn nav_item<'a>(app: &App, page: Page) -> Element<'a, Message> {
         ]
         .spacing(11)
         .align_y(Alignment::Center),
-    )
-    .width(Length::Fill)
-    .padding(Padding::from([8.0, 10.0]))
-    .style(theme::nav(active))
-    .on_press(Message::Navigate(page))
-    .into()
+    ]
+    .spacing(9)
+    .align_y(Alignment::Center);
+
+    button(container(content).padding(Padding::from([8.0, 10.0])))
+        .padding(0)
+        .width(Length::Fill)
+        .style(theme::nav(active))
+        .on_press(Message::Navigate(page))
+        .into()
 }
 
 fn status_bar(app: &App) -> Element<'_, Message> {
@@ -351,35 +399,27 @@ fn dialog_layer(app: &App) -> Element<'_, Message> {
 fn dialog_card<'a>(
     title: &'a str,
     subtitle: Option<&'a str>,
+    close_tip: &'a str,
     body: Element<'a, Message>,
 ) -> Element<'a, Message> {
-    let mut head = row![
-        column![
-            text(title)
-                .size(19.0)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT),
-        ],
-        Space::new().width(Length::Fill),
-        small("×", Message::CloseDialog),
+    let mut heading = column![
+        text(title)
+            .size(19.0)
+            .font(crate::fonts::semibold())
+            .color(theme::TEXT)
     ]
-    .align_y(Alignment::Start);
-
+    .spacing(3)
+    .width(Length::Fill);
     if let Some(subtitle) = subtitle {
-        head = row![
-            column![
-                text(title)
-                    .size(19.0)
-                    .font(crate::fonts::semibold())
-                    .color(theme::TEXT),
-                text(subtitle).size(11.0).color(theme::SOFT),
-            ]
-            .spacing(3),
-            Space::new().width(Length::Fill),
-            small("×", Message::CloseDialog),
-        ]
-        .align_y(Alignment::Start);
+        heading = heading.push(text(subtitle).size(11.0).color(theme::SOFT));
     }
+
+    let head = row![
+        heading,
+        components::icon_button(icons::CLOSE, close_tip, Message::CloseDialog),
+    ]
+    .spacing(12)
+    .align_y(Alignment::Start);
 
     container(column![head, body].spacing(14))
         .style(theme::dialog)
@@ -424,6 +464,7 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
         return dialog_card(
             lang.connect_title(),
             None,
+            lang.action_close(),
             text(phase_label(&lang, app.phase))
                 .size(13)
                 .color(theme::MUTED)
@@ -459,7 +500,11 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
                 conn_row(
                     lang.connect_lan_url(),
                     lan_url.clone(),
-                    Some(small(lang.action_copy(), Message::CopyText(lan_url))),
+                    Some(components::small_icon(
+                        icons::COPY,
+                        lang.action_copy(),
+                        Message::CopyText(lan_url),
+                    )),
                 )
             }
             None => conn_row(
@@ -487,7 +532,8 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
     );
 
     let key_action = configured.then(|| {
-        small(
+        components::small_icon(
+            icons::EYE,
             if app.show_key {
                 lang.connect_hide_key()
             } else {
@@ -505,12 +551,20 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
         conn_row(
             lang.connect_base_url(),
             base_url.clone(),
-            Some(small(lang.action_copy(), Message::CopyText(base_url))),
+            Some(components::small_icon(
+                icons::COPY,
+                lang.action_copy(),
+                Message::CopyText(base_url),
+            )),
         ),
         conn_row(
             lang.connect_model_id(),
             model_id.clone(),
-            Some(small(lang.action_copy(), Message::CopyText(model_id))),
+            Some(components::small_icon(
+                icons::COPY,
+                lang.action_copy(),
+                Message::CopyText(model_id),
+            )),
         ),
         lan_row,
         conn_row(lang.connect_key(), key, key_action),
@@ -528,14 +582,18 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
         row![
             Space::new().width(Length::Fill),
             secondary(lang.action_close(), Message::CloseDialog),
-            components::primary(lang.action_copy_command(), Message::CopyText(sample)),
+            components::primary_icon(
+                icons::COPY,
+                lang.action_copy_command(),
+                Message::CopyText(sample)
+            ),
         ]
         .spacing(8)
         .align_y(Alignment::Center),
     ]
     .spacing(12);
 
-    dialog_card(lang.connect_title(), None, body.into())
+    dialog_card(lang.connect_title(), None, lang.action_close(), body.into())
 }
 
 fn confirm_lan_dialog(app: &App, profile: usize) -> Element<'_, Message> {
@@ -574,7 +632,7 @@ fn confirm_lan_dialog(app: &App, profile: usize) -> Element<'_, Message> {
     ]
     .spacing(14);
 
-    dialog_card(lang.lan_title(), None, body.into())
+    dialog_card(lang.lan_title(), None, lang.action_close(), body.into())
 }
 
 fn confirm_remove_arg_dialog(app: &App) -> Element<'_, Message> {
@@ -590,7 +648,12 @@ fn confirm_remove_arg_dialog(app: &App) -> Element<'_, Message> {
     ]
     .spacing(14);
 
-    dialog_card(lang.remove_arg_title(), None, body.into())
+    dialog_card(
+        lang.remove_arg_title(),
+        None,
+        lang.action_close(),
+        body.into(),
+    )
 }
 
 fn close_confirm_dialog(app: &App) -> Element<'_, Message> {
@@ -618,7 +681,12 @@ fn close_confirm_dialog(app: &App) -> Element<'_, Message> {
     ]
     .spacing(14);
 
-    dialog_card(lang.close_confirm_title(), None, body.into())
+    dialog_card(
+        lang.close_confirm_title(),
+        None,
+        lang.action_close(),
+        body.into(),
+    )
 }
 
 fn confirm_remove_profile_dialog(app: &App) -> Element<'_, Message> {
@@ -636,7 +704,12 @@ fn confirm_remove_profile_dialog(app: &App) -> Element<'_, Message> {
     ]
     .spacing(14);
 
-    dialog_card(lang.remove_profile_title(), None, body.into())
+    dialog_card(
+        lang.remove_profile_title(),
+        None,
+        lang.action_close(),
+        body.into(),
+    )
 }
 
 fn confirm_remove_engine_dialog<'a>(app: &App, engine: &'a str) -> Element<'a, Message> {
@@ -658,7 +731,7 @@ fn confirm_remove_engine_dialog<'a>(app: &App, engine: &'a str) -> Element<'a, M
     ]
     .spacing(14);
 
-    dialog_card(lang.delete_old(), None, body.into())
+    dialog_card(lang.delete_old(), None, lang.action_close(), body.into())
 }
 
 fn history_dialog(app: &App) -> Element<'_, Message> {
@@ -689,17 +762,20 @@ fn history_dialog(app: &App) -> Element<'_, Message> {
                 _ => lang.label_retained(),
             };
             let actions: Element<'_, Message> = match version.state {
-                EngineState::Active => small(
+                EngineState::Active => components::small_icon(
+                    icons::SHIELD,
                     lang.verify_files(),
                     Message::VerifyEngine(version.raw.clone()),
                 )
                 .into(),
                 _ => row![
-                    small(
+                    components::small_icon(
+                        icons::RESTART,
                         lang.rollback_to(),
                         Message::UseEngine(version.raw.clone(), family.shared),
                     ),
-                    small(
+                    components::small_icon(
+                        icons::TRASH,
                         lang.delete_old(),
                         Message::RequestRemoveEngine(version.raw.clone()),
                     ),
@@ -773,7 +849,11 @@ fn history_dialog(app: &App) -> Element<'_, Message> {
                     ]
                     .spacing(3)
                     .width(Length::Fill),
-                    components::primary(lang.download_install(), Message::InstallUpdate),
+                    components::primary_icon(
+                        icons::DOWNLOAD,
+                        lang.download_install(),
+                        Message::InstallUpdate
+                    ),
                 ]
                 .spacing(10)
                 .align_y(Alignment::Center)
@@ -799,7 +879,8 @@ fn history_dialog(app: &App) -> Element<'_, Message> {
         text(lang.history_desc()).size(12.0).color(theme::MUTED),
         content,
         row![
-            components::small_maybe(
+            components::small_icon_maybe(
+                icons::REFRESH,
                 if app.checking_updates {
                     lang.checking_updates()
                 } else {
@@ -818,6 +899,7 @@ fn history_dialog(app: &App) -> Element<'_, Message> {
     dialog_card(
         lang.history_title(),
         Some(lang.updates_title()),
+        lang.action_close(),
         body.into(),
     )
 }
@@ -825,7 +907,12 @@ fn history_dialog(app: &App) -> Element<'_, Message> {
 fn download_dialog(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
     let Some(job) = app.download.as_ref() else {
-        return dialog_card(lang.download_title(), None, text("—").into());
+        return dialog_card(
+            lang.download_title(),
+            None,
+            lang.action_close(),
+            text("—").into(),
+        );
     };
 
     let mut steps = column![].spacing(6);
@@ -935,7 +1022,11 @@ fn download_dialog(app: &App) -> Element<'_, Message> {
         body = body.push(
             row![
                 Space::new().width(Length::Fill),
-                danger(lang.action_stop_download(), Message::CancelDownload),
+                components::danger_icon_maybe(
+                    icons::STOP,
+                    lang.action_stop_download(),
+                    Some(Message::CancelDownload)
+                ),
             ]
             .align_y(Alignment::Center),
         );
@@ -949,7 +1040,12 @@ fn download_dialog(app: &App) -> Element<'_, Message> {
         );
     }
 
-    dialog_card(lang.download_title(), Some(&job.title), body.into())
+    dialog_card(
+        lang.download_title(),
+        Some(&job.title),
+        lang.action_close(),
+        body.into(),
+    )
 }
 
 fn update_plan_dialog(app: &App) -> Element<'_, Message> {
@@ -1050,6 +1146,7 @@ fn update_plan_dialog(app: &App) -> Element<'_, Message> {
     dialog_card(
         lang.update_plan_title(),
         Some(lang.updates_title()),
+        lang.action_close(),
         body.into(),
     )
 }
@@ -1097,7 +1194,7 @@ fn task_overlay(app: &App) -> Element<'_, Message> {
                     .font(crate::fonts::semibold())
                     .color(theme::TEXT),
                 Space::new().width(Length::Fill),
-                badge(lang.task_running(), Tone::Warning),
+                components::status_badge(lang.task_running(), Tone::Warning),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -1202,9 +1299,16 @@ fn task_elapsed(elapsed: std::time::Duration) -> String {
 
 fn toast_layer(message: &str) -> Element<'_, Message> {
     container(
-        container(text(message).size(12.5).color(theme::TEXT))
-            .style(theme::toast)
-            .padding(Padding::from([9.0, 16.0])),
+        container(
+            row![
+                components::dot(theme::ACCENT),
+                text(message).size(12.5).color(theme::TEXT),
+            ]
+            .spacing(9)
+            .align_y(Alignment::Center),
+        )
+        .style(theme::toast)
+        .padding(Padding::from([9.0, 16.0])),
     )
     .width(Length::Fill)
     .height(Length::Fill)

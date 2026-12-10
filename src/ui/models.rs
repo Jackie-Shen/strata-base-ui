@@ -13,7 +13,8 @@ use crate::i18n::Lang;
 use crate::model::*;
 use crate::service;
 use crate::theme;
-use crate::ui::components::{self, badge, divider, dot, primary_maybe, secondary, small};
+use crate::ui::components::{self, badge, divider, primary_icon_maybe, secondary, small};
+use crate::{icons, ui::components::danger_icon_maybe};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     column![
@@ -44,7 +45,7 @@ fn runtime_strip(app: &App) -> Element<'_, Message> {
     let state = if let Some(profile) = profile.filter(|_| active) {
         column![
             row![
-                dot(components::tone_color(app.phase.tone())),
+                components::status_dot(app.phase.tone()),
                 text(lang.current_running()).size(11).color(theme::MUTED),
                 badge(super::phase_label(&lang, app.phase), app.phase.tone()),
             ]
@@ -96,8 +97,16 @@ fn runtime_strip(app: &App) -> Element<'_, Message> {
 
     if profile.is_some() && app.phase.is_ready() {
         content = content
-            .push(small(lang.action_unload(), Message::UnloadModel))
-            .push(small(lang.action_restart(), Message::RestartService));
+            .push(components::small_icon(
+                icons::STOP,
+                lang.action_unload(),
+                Message::UnloadModel,
+            ))
+            .push(components::small_icon(
+                icons::RESTART,
+                lang.action_restart(),
+                Message::RestartService,
+            ));
     }
 
     container(content)
@@ -125,7 +134,7 @@ fn profile_list(app: &App) -> Element<'_, Message> {
             .font(crate::fonts::semibold())
             .color(theme::TEXT),
         Space::new().width(Length::Fill),
-        small(lang.new_profile(), Message::NewProfile),
+        components::small_icon(icons::PLUS, lang.new_profile(), Message::NewProfile),
     ]
     .spacing(5)
     .align_y(Alignment::Center);
@@ -173,37 +182,62 @@ fn profile_item<'a>(app: &App, index: usize, profile: &'a Profile) -> Element<'a
         badges = badges.push(badge(lang.default_profile(), Tone::Neutral));
     }
 
+    let indicator = container(Space::new())
+        .width(Length::Fixed(3.0))
+        .height(Length::Fixed(18.0))
+        .style(move |_| container::Style {
+            background: Some(iced::Background::Color(if selected {
+                theme::ACCENT
+            } else {
+                iced::Color::TRANSPARENT
+            })),
+            border: iced::Border {
+                radius: 2.0.into(),
+                ..iced::Border::default()
+            },
+            ..container::Style::default()
+        });
+
     button(
-        column![
-            text(&profile.name)
-                .size(13)
-                .font(crate::fonts::semibold())
-                .color(theme::TEXT)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-            text(format!("{} · {}", profile.model, profile.quant))
-                .size(11.5)
-                .color(theme::MUTED)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-            text(format!(
-                "{} · {} {} · {}:{}",
-                profile.context_label(),
-                lang.parallel_short(),
-                profile.parallel,
-                if profile.scope == Scope::Local {
-                    lang.label_local_only()
-                } else {
-                    lang.label_lan()
-                },
-                profile.port
-            ))
-            .size(10.5)
-            .color(theme::SOFT),
-            badges,
-        ]
-        .spacing(4),
+        container(
+            row![
+                indicator,
+                column![
+                    text(&profile.name)
+                        .size(13)
+                        .font(crate::fonts::semibold())
+                        .color(theme::TEXT)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                    text(format!("{} · {}", profile.model, profile.quant))
+                        .size(11.5)
+                        .color(theme::MUTED)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                    text(format!(
+                        "{} · {} {} · {}:{}",
+                        profile.context_label(),
+                        lang.parallel_short(),
+                        profile.parallel,
+                        if profile.scope == Scope::Local {
+                            lang.label_local_only()
+                        } else {
+                            lang.label_lan()
+                        },
+                        profile.port
+                    ))
+                    .size(10.5)
+                    .color(theme::SOFT),
+                    badges,
+                ]
+                .spacing(4)
+                .width(Length::Fill),
+            ]
+            .spacing(9)
+            .align_y(Alignment::Center),
+        )
+        .padding(Padding::from([9.0, 11.0])),
     )
+    .padding(0)
     .width(Length::Fill)
-    .padding(Padding::from([8.0, 10.0]))
     .style(theme::profile_item(selected))
     .on_press(Message::SelectProfile(index))
     .into()
@@ -241,8 +275,18 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
         && app.pending_start != Some(app.selected))
     .then_some(Message::RequestRemoveProfile);
 
+    let action_icon = if running {
+        icons::STOP
+    } else if can_start {
+        icons::PLAY
+    } else if can_download {
+        icons::DOWNLOAD
+    } else {
+        icons::PLAY
+    };
+
     let editor_actions = row![
-        components::danger_maybe(lang.delete_profile(), remove_message),
+        danger_icon_maybe(icons::TRASH, lang.delete_profile(), remove_message),
         components::secondary_maybe(
             lang.default_profile(),
             (!profile.cli_profile.is_empty()
@@ -258,9 +302,9 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
                 ..container::Style::default()
             }),
         if running {
-            components::danger_maybe(action_label, action_message)
+            danger_icon_maybe(action_icon, action_label, action_message)
         } else {
-            primary_maybe(action_label, action_message)
+            primary_icon_maybe(action_icon, action_label, action_message)
         },
     ]
     .spacing(6)
@@ -269,10 +313,7 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
     let header = column![
         row![
             row![
-                text(lang.profile_editor())
-                    .size(14)
-                    .font(crate::fonts::semibold())
-                    .color(theme::TEXT),
+                theme::h3(lang.profile_editor()),
                 badge(
                     if profile.dirty {
                         lang.label_dirty()
@@ -430,7 +471,8 @@ fn model_section(app: &App) -> Element<'_, Message> {
             .text_size(12.5)
             .padding([6, 8])
             .width(Length::Fill)
-            .style(theme::pick),
+            .style(theme::pick)
+            .menu_style(theme::pick_menu),
     );
 
     let quant_choices = app
@@ -459,7 +501,8 @@ fn model_section(app: &App) -> Element<'_, Message> {
             .text_size(12.5)
             .padding([6, 8])
             .width(Length::Fill)
-            .style(theme::pick),
+            .style(theme::pick)
+            .menu_style(theme::pick_menu),
     );
 
     let mut content = column![
@@ -567,7 +610,8 @@ fn model_section(app: &App) -> Element<'_, Message> {
                 .text_size(12.5)
                 .padding([6, 8])
                 .width(Length::Fixed(80.0))
-                .style(theme::pick),
+                .style(theme::pick)
+                .menu_style(theme::pick_menu),
             );
     }
     content = content.push(image_controls).push(
@@ -606,7 +650,8 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
         .text_size(12.5)
         .padding([6, 8])
         .width(Length::Fill)
-        .style(theme::pick),
+        .style(theme::pick)
+        .menu_style(theme::pick_menu),
     );
 
     let parallel = components::field(
@@ -644,7 +689,8 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
         .text_size(12.5)
         .padding([6, 8])
         .width(Length::Fill)
-        .style(theme::pick),
+        .style(theme::pick)
+        .menu_style(theme::pick_menu),
     );
 
     column![
@@ -682,7 +728,8 @@ fn service_section(app: &App) -> Element<'_, Message> {
         .text_size(12.5)
         .padding([6, 8])
         .width(Length::Fill)
-        .style(theme::pick),
+        .style(theme::pick)
+        .menu_style(theme::pick_menu),
     );
 
     let port = components::field(
@@ -719,12 +766,10 @@ fn args_section(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
     let profile = app.selected_profile();
 
-    let head = row![
-        components::section_title(lang.extra_args()),
-        Space::new().width(Length::Fill),
-        small(lang.add_extra_arg(), Message::AddArg),
-    ]
-    .align_y(Alignment::Center);
+    let head = components::section_head(
+        lang.extra_args(),
+        components::small_icon(icons::PLUS, lang.add_extra_arg(), Message::AddArg),
+    );
 
     let mut list = column![].spacing(6);
     if profile.user_args.is_empty() {
@@ -747,10 +792,11 @@ fn args_section(app: &App) -> Element<'_, Message> {
                         .font(crate::fonts::mono())
                         .style(theme::input)
                         .width(Length::FillPortion(1)),
-                    button(text("×").size(15.0).color(theme::DANGER))
-                        .padding(Padding::from([4.0, 9.0]))
-                        .style(theme::secondary())
-                        .on_press(Message::RequestRemoveArg(index)),
+                    components::icon_button(
+                        icons::CLOSE,
+                        lang.action_remove(),
+                        Message::RequestRemoveArg(index),
+                    ),
                 ]
                 .spacing(6)
                 .align_y(Alignment::Center),

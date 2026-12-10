@@ -78,3 +78,56 @@ pub const CHIP: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 pub const GEAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9BADBA" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 8 5v10l-8 5-8-5V7z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>"##;
 
 pub const LOG: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9BADBA" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5"/></svg>"##;
+
+/// 线性图标：统一 24 网格、1.65 描边、圆角端点。
+/// 描边色只是占位，实际颜色由 `svg::Style` 的着色滤镜决定（见 `components::icon`）。
+macro_rules! icon {
+    ($name:ident, $body:literal) => {
+        pub const $name: &[u8] = concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#9BADBA" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">"##,
+            $body,
+            "</svg>"
+        )
+        .as_bytes();
+    };
+}
+
+icon!(CLOSE, r#"<path d="M6 6l12 12M18 6L6 18"/>"#);
+icon!(COPY, r#"<path d="M9 9h11v11H9zM15 9V4H4v11h5"/>"#);
+icon!(
+    REFRESH,
+    r#"<path d="M21 4v6h-6M20.5 15a9 9 0 1 1-2.1-9.4L21 10"/>"#
+);
+icon!(RESTART, r#"<path d="M3 4v6h6M3.5 9a9 9 0 1 1-.4 6"/>"#);
+icon!(PLAY, r#"<path d="M8 5.5v13l11-6.5z"/>"#);
+icon!(STOP, r#"<path d="M7 7h10v10H7z"/>"#);
+icon!(
+    TRASH,
+    r#"<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/>"#
+);
+icon!(PLUS, r#"<path d="M12 5v14M5 12h14"/>"#);
+icon!(
+    FOLDER,
+    r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#
+);
+icon!(DOWNLOAD, r#"<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>"#);
+icon!(
+    EYE,
+    r#"<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#
+);
+icon!(
+    LINK,
+    r#"<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>"#
+);
+icon!(CHECK, r#"<path d="M5 12.5l4.5 4.5L19 7.5"/>"#);
+icon!(
+    SHIELD,
+    r#"<path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6zM9 12l2.2 2.2L15.5 10"/>"#
+);
+icon!(TERMINAL, r#"<path d="M5 7l5 5-5 5M12 17h7"/>"#);
+icon!(
+    CLOCK,
+    r#"<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>"#
+);
+icon!(ARROW_RIGHT, r#"<path d="M5 12h14M13 6l6 6-6 6"/>"#);
+icon!(EXTERNAL, r#"<path d="M14 4h6v6M20 4l-9 9M18 14v5H5V6h5"/>"#);
