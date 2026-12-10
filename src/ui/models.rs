@@ -566,6 +566,26 @@ fn model_section(app: &App) -> Element<'_, Message> {
         ]
         .align_y(Alignment::Center),
     );
+    if images_supported {
+        let gpu_label = lang.vision_gpu().to_owned();
+        let selected = if profile.vision_gpu {
+            lang.vision_gpu().to_owned()
+        } else {
+            lang.vision_cpu().to_owned()
+        };
+        content = content.push(components::field(
+            lang.vision_device(),
+            pick_list(
+                vec![gpu_label.clone(), lang.vision_cpu().to_owned()],
+                Some(selected),
+                move |value: String| Message::EditorVisionGpu(value == gpu_label),
+            )
+            .text_size(12.5)
+            .padding([6, 8])
+            .width(Length::Fill)
+            .style(theme::pick),
+        ));
+    }
     content = content.push(
         text(if images_supported {
             lang.images_hint()
@@ -607,7 +627,7 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
 
     let parallel = components::field(
         lang.parallel(),
-        text_input("4", &profile.parallel)
+        text_input("1", &profile.parallel)
             .on_input(Message::EditorParallel)
             .padding(7)
             .size(12.5)

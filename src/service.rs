@@ -165,6 +165,7 @@ pub fn discovered_models(value: &Value) -> Vec<DiscoveredModel> {
             api_key: config_string(&config, "api_key"),
             drafting: config_drafting(&config),
             images: config_images(&config),
+            vision_gpu: config_vision_gpu(&config),
             model_id: config_string(&config, "model_name"),
             engine_component: config_engine_component(&config),
         });
@@ -331,10 +332,11 @@ pub fn profiles_from_models<'a>(
                     .context_tokens
                     .map(|tokens| (tokens / 1024).max(1))
                     .unwrap_or(32),
-                parallel: "4".to_owned(),
+                parallel: "1".to_owned(),
                 aliases: model.aliases.clone(),
                 drafting: model.drafting,
                 images: model.images,
+                vision_gpu: model.vision_gpu,
                 scope: Scope::Local,
                 port: (8080 + index as u16).to_string(),
                 api_key: model.api_key.clone(),
@@ -558,6 +560,13 @@ pub fn write_run_config(profile: &Profile) -> Result<PathBuf, String> {
     // vision 段与历史参数保留，重新开启时无需再次下载；纯文本配置不写这个键。
     if has_vision {
         object.insert("ui_vision_enabled".to_owned(), Value::Bool(profile.images));
+        if let Some(vision) = object.get_mut("vision").and_then(Value::as_object_mut) {
+            vision.insert("gpu".to_owned(), Value::Bool(profile.vision_gpu));
+        }
+        object.insert(
+            "ui_vision_device".to_owned(),
+            Value::from(if profile.vision_gpu { "gpu" } else { "cpu" }),
+        );
     }
 
     object.insert("ui_context_chosen".to_owned(), Value::Bool(true));
@@ -690,6 +699,15 @@ fn has_vision_section(config: &Value) -> bool {
 /// 运行配置当前是否启用了图片输入：显式关闭优先，其次看是否写入了图片编码器。
 fn config_images(config: &Value) -> bool {
     config.get("ui_vision_enabled") != Some(&Value::Bool(false)) && has_vision_section(config)
+}
+
+/// 图片编码器设备：界面显式保存过就按保存值，否则默认 GPU。
+fn config_vision_gpu(config: &Value) -> bool {
+    match config.get("ui_vision_device").and_then(Value::as_str) {
+        Some("cpu") => false,
+        Some("gpu") => true,
+        _ => true,
+    }
 }
 
 fn config_drafting(config: &Value) -> Drafting {
@@ -964,10 +982,11 @@ pub fn blank_profile(index: u64) -> Profile {
         model: "未选择模型".to_owned(),
         quant: "—".to_owned(),
         context: 8,
-        parallel: "4".to_owned(),
+        parallel: "1".to_owned(),
         aliases: String::new(),
         drafting: Drafting::Auto,
         images: true,
+        vision_gpu: true,
         scope: Scope::Local,
         port: (8080 + index as u16).to_string(),
         api_key: String::new(),

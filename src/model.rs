@@ -163,6 +163,9 @@ pub struct Profile {
     /// 是否启用图片输入；开启时下载安装器会同时获取图片编码器（mmproj）。
     #[serde(default = "default_images")]
     pub images: bool,
+    /// 图片编码器运行设备：`true` 用 GPU，`false` 用 CPU；默认 GPU。
+    #[serde(default = "default_vision_gpu")]
+    pub vision_gpu: bool,
     pub scope: Scope,
     pub port: String,
     #[serde(skip)]
@@ -203,10 +206,11 @@ impl Profile {
             model: model.to_owned(),
             quant: quant.to_owned(),
             context,
-            parallel: "4".to_owned(),
+            parallel: "1".to_owned(),
             aliases: String::new(),
             drafting: Drafting::Auto,
             images: true,
+            vision_gpu: true,
             scope,
             port: port.to_owned(),
             api_key: String::new(),
@@ -256,6 +260,10 @@ impl Profile {
 }
 
 fn default_images() -> bool {
+    true
+}
+
+fn default_vision_gpu() -> bool {
     true
 }
 
@@ -685,7 +693,7 @@ pub fn default_logs() -> Vec<LogLine> {
         (
             "10:42:09",
             LogLevel::Info,
-            "serve · profile default · parallel 4 · host 127.0.0.1 · port 8080",
+            "serve · profile default · parallel 1 · host 127.0.0.1 · port 8080",
         ),
         (
             "10:42:12",
@@ -739,6 +747,7 @@ pub struct DiscoveredModel {
     pub api_key: String,
     pub drafting: Drafting,
     pub images: bool,
+    pub vision_gpu: bool,
     pub model_id: String,
     pub engine_component: String,
 }

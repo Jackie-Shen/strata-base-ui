@@ -95,6 +95,7 @@ pub enum Message {
     EditorAliases(String),
     EditorDrafting(Drafting),
     EditorImages(bool),
+    EditorVisionGpu(bool),
     EditorScope(Scope),
     EditorPort(String),
     EditorApiKey(String),
@@ -391,6 +392,7 @@ fn apply_discovered(profile: &mut Profile, model: &DiscoveredModel) {
     profile.key_dirty = true;
     profile.drafting = model.drafting;
     profile.images = model.images;
+    profile.vision_gpu = model.vision_gpu;
     profile.missing = false;
     profile.engine_component = model.engine_component.clone();
 }
@@ -1374,6 +1376,7 @@ impl App {
                 profile.model = service::model_display_name(&model.name);
                 profile.quant = service::quant_for_name(&model.name);
                 profile.images = model.images;
+                profile.vision_gpu = model.vision_gpu;
                 profile.model_id = if model.model_id.is_empty() {
                     model.id.clone()
                 } else {
@@ -2745,6 +2748,11 @@ impl App {
             }
             Message::EditorImages(value) => {
                 self.selected_profile_mut().images = value;
+                self.touch();
+                Task::none()
+            }
+            Message::EditorVisionGpu(value) => {
+                self.selected_profile_mut().vision_gpu = value;
                 self.touch();
                 Task::none()
             }
