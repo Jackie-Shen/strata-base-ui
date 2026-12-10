@@ -111,12 +111,16 @@ fn parse(value: &Value) -> Telemetry {
         .and_then(Value::as_array)
         .and_then(|items| items.first());
 
+    // 与官方 Monitor / 聊天底栏同口径：生成中取 /live/tok_s，空闲时取该请求的
+    // decode_tok_s（engine_generated / decode_ms），而不是用返回给客户端的 output_tokens 推算。
     out.decode = live_tok
         .map(|value| value as f32)
-        .or_else(|| latest.and_then(|item| rate(item, "output_tokens", "decode_ms")));
+        .or_else(|| latest.and_then(request_decode_tok_s));
+    // Prefill 只统计真正读取的 token：官方用 prompt_tokens - reused（引擎明确给出 prompt_read 时用 prompt_read），
+    // 缓存命中部分不算进速度。
     out.prefill = live_prefill
         .map(|value| value as f32)
-        .or_else(|| latest.and_then(|item| rate(item, "prompt_tokens", "prompt_ms")));
+        .or_else(|| latest.and_then(request_prefill_tok_s));
     if out.activity == "unloaded" {
         out.decode = None;
         out.prefill = None;
@@ -180,13 +184,39 @@ fn parse(value: &Value) -> Telemetry {
     out
 }
 
-fn rate(item: &Value, tokens: &str, millis: &str) -> Option<f32> {
-    let count = item.get(tokens).and_then(Value::as_f64)?;
-    let ms = item.get(millis).and_then(Value::as_f64)?;
-    if ms <= 0.0 {
+/// 官方口径的生成速度：优先用引擎给出的 `decode_tok_s`（明确定义为
+/// `engine_generated / decode_ms`）。老版本引擎没有该字段时用 `engine_generated`，
+/// 再退到 `output_tokens`；单 token 回复和 0ms 解码不报速度（与官方 `answer_speed` 一致）。
+fn request_decode_tok_s(item: &Value) -> Option<f32> {
+    if let Some(value) = item.get("decode_tok_s") {
+        // 字段存在但为 null：官方同样不显示该请求的速度，不能自行补一个。
+        return value.as_f64().map(|value| value as f32);
+    }
+    let made = item
+        .get("engine_generated")
+        .and_then(Value::as_f64)
+        .or_else(|| item.get("output_tokens").and_then(Value::as_f64))?;
+    let ms = item.get("decode_ms").and_then(Value::as_f64)?;
+    if made < 2.0 || ms <= 0.0 {
         None
     } else {
-        Some((count / ms * 1000.0) as f32)
+        Some((made / ms * 1000.0) as f32)
+    }
+}
+
+/// 官方口径的预填充速度：`prompt_read`（或 `prompt_tokens - reused`）/ `prompt_ms`。
+fn request_prefill_tok_s(item: &Value) -> Option<f32> {
+    let prompt = item.get("prompt_tokens").and_then(Value::as_f64)?;
+    let reused = item.get("reused").and_then(Value::as_f64).unwrap_or(0.0);
+    let read = item
+        .get("prompt_read")
+        .and_then(Value::as_f64)
+        .unwrap_or(prompt - reused);
+    let ms = item.get("prompt_ms").and_then(Value::as_f64)?;
+    if read <= 0.0 || ms <= 0.0 {
+        None
+    } else {
+        Some((read / ms * 1000.0) as f32)
     }
 }
 
@@ -229,6 +259,51 @@ mod tests {
             "totals": {"requests": 0, "prompt_tokens": 0, "output_tokens": 0}
         });
         assert!(!parse(&sample).has_session_stats);
+    }
+
+    #[test]
+    fn idle_speed_matches_official_metrics() {
+        let value = serde_json::json!({
+            "engine": {"model": "m"},
+            "live": {"state": "idle", "tok_s": null, "prefill_tok_s_mean": null},
+            "requests": [{
+                "prompt_tokens": 1000, "reused": 600, "prompt_read": 400, "prompt_ms": 200.0,
+                "output_tokens": 50, "engine_generated": 100, "decode_ms": 1000.0, "decode_tok_s": 100.0
+            }]
+        });
+        let t = parse(&value);
+        // 生成速度用 decode_tok_s（engine_generated / decode_ms），不是输出 token 数。
+        assert_eq!(t.decode, Some(100.0));
+        // 预填充只计算真正读取的 token：prompt_read / prompt_ms。
+        assert_eq!(t.prefill, Some(2000.0));
+    }
+
+    #[test]
+    fn idle_speed_falls_back_to_engine_generated() {
+        let value = serde_json::json!({
+            "engine": {"model": "m"},
+            "live": {"state": "idle", "tok_s": null},
+            "requests": [{
+                "prompt_tokens": 1000, "reused": 600, "prompt_ms": 200.0,
+                "output_tokens": 50, "engine_generated": 80, "decode_ms": 1000.0
+            }]
+        });
+        let t = parse(&value);
+        assert_eq!(t.decode, Some(80.0));
+        assert_eq!(t.prefill, Some(2000.0));
+    }
+
+    #[test]
+    fn idle_speed_honours_explicit_null() {
+        let value = serde_json::json!({
+            "engine": {"model": "m"},
+            "live": {"state": "idle", "tok_s": null},
+            "requests": [{
+                "prompt_tokens": 1000, "prompt_ms": 200.0,
+                "output_tokens": 50, "engine_generated": 50, "decode_ms": 1000.0, "decode_tok_s": null
+            }]
+        });
+        assert_eq!(parse(&value).decode, None);
     }
 
     #[test]
