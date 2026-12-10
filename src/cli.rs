@@ -555,13 +555,20 @@ impl Cli {
         self.json(&args, options).await
     }
 
-    pub async fn update_install(&self, options: &RunOptions) -> Result<Value, CliError> {
+    pub async fn update_install(
+        &self,
+        options: &RunOptions,
+        runtime_only: bool,
+    ) -> Result<Value, CliError> {
         let mut args = vec![
             "update".to_owned(),
             "--yes".to_owned(),
             "--output".to_owned(),
             "json".to_owned(),
         ];
+        if runtime_only {
+            args.push("--no-engine".to_owned());
+        }
         if let Some(feed) = &options.feed {
             if !feed.trim().is_empty() {
                 args.extend(["--feed".to_owned(), feed.clone()]);

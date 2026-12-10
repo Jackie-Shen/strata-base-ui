@@ -117,6 +117,9 @@ pub enum Message {
     CancelDownload,
     DownloadProgress(u64, DownloadEvent),
     CheckUpdates,
+    CheckRuntimeUpdate,
+    RuntimeUpdateChecked(Result<serde_json::Value, String>),
+    InstallRuntimeUpdate,
     CheckEngineUpdate(String),
     EngineUpdateChecked(String, Result<serde_json::Value, String>),
     InstallUpdate,
@@ -321,6 +324,7 @@ pub struct App {
     pub show_key: bool,
     pub connect_lan_ip: Option<String>,
     pub last_update_info: Option<serde_json::Value>,
+    pub runtime_update_info: Option<serde_json::Value>,
     pub engine_update: Option<String>,
 
     pub cli: Option<Cli>,
@@ -484,6 +488,7 @@ impl App {
             show_key: false,
             connect_lan_ip: None,
             last_update_info: None,
+            runtime_update_info: None,
             engine_update: None,
             cli: None,
             cli_state: CliState::Checking,
@@ -2868,7 +2873,18 @@ impl App {
                 }
                 Task::none()
             }
-            Message::CheckUpdates | Message::CheckEngineUpdate(_) => {
+            Message::RuntimeUpdateChecked(result) => {
+                self.checking_updates = false;
+                match result {
+                    Ok(info) => {
+                        self.runtime_update_info = info.get("control").cloned();
+                    }
+                    Err(error) => self.toast(error),
+                }
+                Task::none()
+            }
+            Message::CheckUpdates | Message::CheckRuntimeUpdate | Message::CheckEngineUpdate(_) => {
+                let runtime = matches!(message, Message::CheckRuntimeUpdate);
                 let component = match message {
                     Message::CheckEngineUpdate(component) => Some(component),
                     _ => None,
@@ -2880,7 +2896,16 @@ impl App {
                     self.toast("未找到 Strata 运行时");
                     return Task::none();
                 };
-                let options = self.long_options();
+                let mut options = self.long_options();
+                if runtime {
+                    self.dialog = Some(Dialog::History);
+                    self.runtime_update_info = None;
+                    options.components_dir = Some(
+                        crate::model::default_components_root()
+                            .display()
+                            .to_string(),
+                    );
+                }
                 self.checking_updates = true;
                 self.log(LogLevel::Info, "update check requested");
                 Task::perform(
@@ -2891,11 +2916,13 @@ impl App {
                     },
                     move |result| match &component {
                         Some(component) => Message::EngineUpdateChecked(component.clone(), result),
+                        None if runtime => Message::RuntimeUpdateChecked(result),
                         None => Message::UpdateChecked(result),
                     },
                 )
             }
-            Message::InstallUpdate => {
+            Message::InstallUpdate | Message::InstallRuntimeUpdate => {
+                let runtime = matches!(message, Message::InstallRuntimeUpdate);
                 if self.engine_busy {
                     self.toast("已有引擎操作正在进行");
                     return Task::none();
@@ -2922,20 +2949,34 @@ impl App {
                     .to_string_lossy()
                     .into_owned();
                 options.components_dir = Some(dir.clone());
-                self.pending_portable_engine = Some(dir);
+                self.pending_portable_engine = (!runtime).then_some(dir);
                 self.engine_busy = true;
                 self.dialog = None;
-                let detail = self.engine_update.clone().unwrap_or_default();
+                let detail = if runtime {
+                    "Strata Control".to_owned()
+                } else {
+                    self.engine_update.clone().unwrap_or_default()
+                };
                 let title = self.lang().task_download_runtime();
                 self.engine_task = Some(self.begin_task(title, detail));
                 self.log(LogLevel::Info, "update install requested");
                 Task::perform(
                     async move {
-                        cli.update_install(&options)
+                        cli.update_install(&options, runtime)
                             .await
                             .map_err(|error| error.message)
                     },
-                    |result| Message::OperationDone("更新引擎与运行时".to_owned(), result),
+                    move |result| {
+                        Message::OperationDone(
+                            if runtime {
+                                "更新 Control（重启后生效）"
+                            } else {
+                                "更新引擎与运行时"
+                            }
+                            .to_owned(),
+                            result,
+                        )
+                    },
                 )
             }
             Message::UpdateChecked(result) => {
@@ -3037,6 +3078,7 @@ impl App {
                 }
                 self.engine_busy = false;
                 if label.contains("更新") {
+                    self.runtime_update_info = None;
                     self.last_update_info = None;
                     self.engine_update = None;
                 }

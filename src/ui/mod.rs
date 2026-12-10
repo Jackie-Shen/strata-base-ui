@@ -16,10 +16,10 @@ use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{App, Dialog, DownloadState, Message, StepState, TaskProgress};
 use crate::i18n::Locale;
-use crate::model::{EngineState, Page, Scope, Tone};
+use crate::model::{Page, Scope, Tone};
 use crate::{icons, theme};
 
-use components::{badge, dot, secondary, small};
+use components::{dot, secondary, small};
 
 pub fn view(app: &App) -> Element<'_, Message> {
     let page_content = keyed_column![(
@@ -738,148 +738,32 @@ fn confirm_remove_engine_dialog<'a>(app: &App, engine: &'a str) -> Element<'a, M
 
 fn history_dialog(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
-    let family = app
-        .engines
-        .iter()
-        .find(|family| family.component == "strata-engine")
-        .or_else(|| app.engines.first());
-
-    let mut list = column![].spacing(0);
-    let mut count = 0;
-    if let Some(family) = family {
-        for version in &family.versions {
-            if version.state == EngineState::Update {
-                continue;
-            }
-            if count > 0 {
-                list = list.push(components::divider());
-            }
-            count += 1;
-            let tone = match version.state {
-                EngineState::Active => Tone::Success,
-                _ => Tone::Neutral,
-            };
-            let label = match version.state {
-                EngineState::Active => lang.label_active(),
-                _ => lang.label_retained(),
-            };
-            let actions: Element<'_, Message> = match version.state {
-                EngineState::Active => components::small_icon(
-                    icons::SHIELD,
-                    lang.verify_files(),
-                    Message::VerifyEngine(version.raw.clone()),
-                )
-                .into(),
-                _ => row![
-                    components::small_icon(
-                        icons::RESTART,
-                        lang.rollback_to(),
-                        Message::UseEngine(version.raw.clone(), family.shared),
-                    ),
-                    components::small_icon(
-                        icons::TRASH,
-                        lang.delete_old(),
-                        Message::RequestRemoveEngine(version.raw.clone()),
-                    ),
-                ]
-                .spacing(6)
-                .into(),
-            };
-            list = list.push(
-                row![
-                    column![
-                        row![
-                            text(&version.version)
-                                .size(13.0)
-                                .font(crate::fonts::mono())
-                                .color(theme::TEXT),
-                            badge(label, tone),
-                            text(&version.size).size(10.5).color(theme::SOFT),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                        text(&version.detail).size(11.0).color(theme::MUTED),
-                    ]
-                    .spacing(3)
-                    .width(Length::Fill),
-                    actions,
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center)
-                .padding(Padding::from([8.0, 0.0])),
-            );
+    let mut versions =
+        column![text(format!("Strata CLI · {}", app.cli_short_version()))].spacing(8);
+    if let Some(control) = &app.runtime_update_info {
+        if let Some(installed) = control["installed"].as_str() {
+            versions = versions.push(text(format!("Strata Control · {installed}")));
+        }
+        if control["status"] == "available"
+            && let Some(version) = control["offered"].as_str()
+        {
+            versions = versions.push(components::small_icon_maybe(
+                icons::DOWNLOAD,
+                format!("{} · Control {version}", lang.download_install()),
+                (!app.engine_busy && !app.checking_updates)
+                    .then_some(Message::InstallRuntimeUpdate),
+            ));
+        } else if control["status"] == "current" {
+            versions = versions.push(text(lang.runtime_current()));
         }
     }
-
-    // 更新源提供的最新版本（未安装时可直接从这里下载）。
-    let offered = app
-        .last_update_info
-        .as_ref()
-        .and_then(|info| {
-            info.pointer("/engine/offered/version")
-                .or_else(|| info.pointer("/control/offered"))
-        })
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned);
-    if let Some(offered) = offered {
-        let installed = family.is_some_and(|family| {
-            family
-                .versions
-                .iter()
-                .any(|version| version.version.contains(&offered))
-        });
-        if !installed {
-            if count > 0 {
-                list = list.push(components::divider());
-            }
-            count += 1;
-            list = list.push(
-                row![
-                    column![
-                        row![
-                            text(offered.clone())
-                                .size(13.0)
-                                .font(crate::fonts::mono())
-                                .color(theme::TEXT),
-                            badge(lang.label_update_available(), Tone::Warning),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                        text(lang.update_source_hint())
-                            .size(11.0)
-                            .color(theme::MUTED),
-                    ]
-                    .spacing(3)
-                    .width(Length::Fill),
-                    components::primary_icon(
-                        icons::DOWNLOAD,
-                        lang.download_install(),
-                        Message::InstallUpdate
-                    ),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center)
-                .padding(Padding::from([8.0, 0.0])),
-            );
-        }
-    }
-
-    let content: Element<'_, Message> = if count == 0 {
-        text(lang.history_empty())
-            .size(12.0)
-            .color(theme::SOFT)
-            .into()
-    } else {
-        let height = (count as f32 * 56.0).clamp(96.0, 280.0);
-        scrollable(list)
-            .style(theme::scroll)
-            .height(Length::Fixed(height))
-            .into()
-    };
-
     let body = column![
-        text(lang.history_desc()).size(12.0).color(theme::MUTED),
-        content,
+        versions,
+        components::small_icon(
+            icons::EXTERNAL,
+            lang.runtime_releases(),
+            Message::OpenReleases
+        ),
         row![
             components::small_icon_maybe(
                 icons::REFRESH,
@@ -888,7 +772,7 @@ fn history_dialog(app: &App) -> Element<'_, Message> {
                 } else {
                     lang.action_check_update()
                 },
-                (!app.engine_busy && !app.checking_updates).then_some(Message::CheckUpdates),
+                (!app.engine_busy && !app.checking_updates).then_some(Message::CheckRuntimeUpdate),
             ),
             Space::new().width(Length::Fill),
             secondary(lang.action_close(), Message::CloseDialog),

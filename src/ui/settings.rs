@@ -166,7 +166,7 @@ fn maintenance(app: &App) -> Element<'_, Message> {
                             lang.action_check_update()
                         },
                         (!app.engine_busy && !app.checking_updates)
-                            .then_some(Message::CheckUpdates),
+                            .then_some(Message::CheckRuntimeUpdate),
                     ),
                     components::small_icon(
                         icons::CLOCK,
