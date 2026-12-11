@@ -5,7 +5,8 @@
       "title": "Qwen4-35B-A3B Uncensored",
       "base_family": "qwen4-35b-a3b",
       "base_model": "UD-Q4_K_XL",
-      "folder": "qwen4-uncensored",
+      "folder": "qwen4-35b-a3b-uncensored",
+      "data_dir": "Strata-data",
       "repo": "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF",
       "revision": "81a0b3d826fcfb27cdc3a04ee91df94218a451d7",
       "endpoints": [

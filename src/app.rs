@@ -1261,10 +1261,14 @@ impl App {
             },
             _ => mode,
         };
-        // 第三方家族可以单独指定草稿来源；官方模型沿用全局 drafters.json。
-        let drafter_source = crate::third_party::build(&profile.model_id)
-            .map(|(third_party, _)| third_party.drafter_source(source_mode))
+        // 第三方家族可以单独指定草稿来源和数据目录；官方模型沿用全局 drafters.json。
+        let third_party = crate::third_party::build(&profile.model_id).map(|(family, _)| family);
+        let drafter_source = third_party
+            .map(|family| family.drafter_source(source_mode))
             .unwrap_or_else(|| crate::drafters::source_for(source_mode).map(str::to_owned));
+        let data_dir = third_party
+            .and_then(|family| family.data_root())
+            .map(|root| root.to_string_lossy().into_owned());
         Task::run(
             draft_download_stream(
                 cli,
@@ -1274,6 +1278,7 @@ impl App {
                 model,
                 mode,
                 drafter_source,
+                data_dir,
                 stage,
                 control,
             ),
@@ -4460,6 +4465,7 @@ fn download_stream(
                     &target.family,
                     &target.model,
                     drafting.cli_mode(),
+                    None,
                     &draft_options,
                 ),
                 &tx,
@@ -4498,7 +4504,8 @@ fn third_party_download_stream(
 ) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
     tokio::spawn(async move {
-        let dir = models_root.join(&family.folder);
+        // 家族配置了独立 data_dir 时，GGUF 也进那个目录，官方的模型目录不受影响。
+        let dir = family.model_folder(&models_root);
         let stop = |tx: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>, message: String| {
             let _ = tx.send(DownloadEvent::Finished { ok: false, message });
         };
@@ -4545,6 +4552,10 @@ fn third_party_download_stream(
         let _ = tx.send(DownloadEvent::Step(steps[2].clone()));
         // MTP 在安装器里构建：本家族的来源优先，其次是全局“模型下载来源”。
         let mut install_options = options.clone();
+        if let Some(root) = family.data_root() {
+            // 安装器按这个模型目录定位文件；打包与预处理仍由 data_dir 的独立设置决定。
+            install_options.models_dir = Some(root.join("models").to_string_lossy().into_owned());
+        }
         if let Some(source) = family.drafter_source("mtp") {
             install_options.download_source = Some(source);
         }
@@ -4674,6 +4685,7 @@ fn draft_download_stream(
     model: String,
     mode: &'static str,
     source: Option<String>,
+    data_dir: Option<String>,
     stage: String,
     control: Arc<DownloadControl>,
 ) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
@@ -4685,8 +4697,8 @@ fn draft_download_stream(
             options.download_source = Some(source);
         }
         let command = match config.filter(|path| std::path::Path::new(path).is_file()) {
-            Some(path) => cli.drafting_fetch_config(&path, mode, &options),
-            None => cli.drafting_fetch(&family, &model, mode, &options),
+            Some(path) => cli.drafting_fetch_config(&path, mode, data_dir.as_deref(), &options),
+            None => cli.drafting_fetch(&family, &model, mode, data_dir.as_deref(), &options),
         };
         let (ok, message) = run_installer_jsonl(command, &tx, &control, None).await;
         let message = if !ok && message.is_empty() {

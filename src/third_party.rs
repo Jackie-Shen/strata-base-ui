@@ -7,7 +7,7 @@
 //! 清单来自 `<程序目录>\config\third_party.json`；文件不存在或读不懂时使用内置默认值并写回一份，
 //! 所以新增模型/量化通常只需要改这个 JSON。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,10 @@ pub struct Family {
     pub base_model: String,
     /// 模型文件落盘的子目录（位于设置里的模型目录下）。
     pub folder: String,
+    /// 第三方专用数据根目录（相对 `<程序>\cli` 或绝对路径），省略时沿用全局设置。
+    /// 设置了它，本家族的 GGUF、预处理文件、pack 和草稿都放在这里，官方模型不受影响。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_dir: Option<String>,
     /// 仓库路径（Hugging Face 命名空间/名字）。
     pub repo: String,
     /// 仓库的固定修订：文件地址和 SHA-256 都按这个修订来。
@@ -94,6 +98,29 @@ impl Family {
             return crate::drafters::source_of(drafter).map(str::to_owned);
         }
         crate::drafters::source_for(mode).map(str::to_owned)
+    }
+
+    /// 本家族的独立数据根目录；相对路径按 `<程序>\cli` 解析，绝对路径原样使用。
+    pub fn data_root(&self) -> Option<PathBuf> {
+        let raw = self.data_dir.as_deref()?.trim();
+        if raw.is_empty() {
+            return None;
+        }
+        let path = PathBuf::from(raw);
+        Some(if path.is_absolute() {
+            path
+        } else {
+            crate::model::default_portable_root().join(path)
+        })
+    }
+
+    /// 本家族的模型文件目录：有 `data_dir` 时为 `<data_dir>\models\<folder>`，
+    /// 否则用界面设置里的全局模型目录。已有安装的绝对路径不受影响。
+    pub fn model_folder(&self, models_root: &Path) -> PathBuf {
+        match self.data_root() {
+            Some(root) => root.join("models").join(&self.folder),
+            None => models_root.join(&self.folder),
+        }
     }
 }
 
@@ -188,6 +215,31 @@ mod tests {
                 assert_eq!(family.mmproj.sha256.len(), 64);
             }
         }
+    }
+
+    #[test]
+    fn data_dir_keeps_third_party_files_out_of_the_global_models_root() {
+        let mut manifest = defaults();
+        let family = &mut manifest.families[0];
+        let global = std::env::temp_dir().join("strata-global-models");
+        let root = std::env::temp_dir().join("strata-third-party");
+
+        // 没配置 data_dir：沿用界面设置的全局模型目录。
+        family.data_dir = None;
+        assert_eq!(family.data_root(), None);
+        assert_eq!(family.model_folder(&global), global.join(&family.folder));
+
+        // 配置了绝对路径：所有第三方文件进自己的 models 子目录。
+        family.data_dir = Some(root.to_string_lossy().into_owned());
+        assert_eq!(family.data_root(), Some(root.clone()));
+        assert_eq!(
+            family.model_folder(&global),
+            root.join("models").join(&family.folder)
+        );
+
+        // 空字符串按未配置处理，避免配置里留一个空字段就改变落点。
+        family.data_dir = Some("  ".to_owned());
+        assert_eq!(family.data_root(), None);
     }
 
     #[test]

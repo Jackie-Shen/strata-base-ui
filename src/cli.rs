@@ -751,6 +751,15 @@ impl Cli {
             }
             .to_owned(),
         ]);
+        // 家族有独立数据目录时：预处理文件放在模型文件旁边（目录名就是 family.folder），
+        // 并用一份独立的 settings 让安装器把 pack / 草稿也写进这个目录。
+        // 这样安装器不会改写全局 data_dir，官方模型仍然使用原来的目录。
+        if let Some(root) = family.data_root() {
+            if let Some(settings) = third_party_settings(family, &root) {
+                command.env("STRATA_SETTINGS_FILE", settings);
+            }
+            command.arg("--prepared-beside-files");
+        }
         command
     }
 
@@ -760,39 +769,30 @@ impl Cli {
         family: &str,
         model: &str,
         mode: &str,
+        data_dir: Option<&str>,
         options: &RunOptions,
     ) -> Command {
         let mut command = self.command(options);
         command.args([
-            "drafting",
-            "fetch",
-            "--family",
-            family,
-            "--model",
-            model,
-            "--mode",
-            mode,
-            "--if-needed",
-            "--output",
-            "jsonl",
+            "drafting", "fetch", "--family", family, "--model", model, "--mode", mode,
         ]);
+        add_data_dir(&mut command, data_dir);
+        command.args(["--if-needed", "--output", "jsonl"]);
         command
     }
 
     /// 只给一个已安装模型补预测草稿：用运行配置定位数据目录与模型，不重新安装模型。
-    pub fn drafting_fetch_config(&self, config: &str, mode: &str, options: &RunOptions) -> Command {
+    pub fn drafting_fetch_config(
+        &self,
+        config: &str,
+        mode: &str,
+        data_dir: Option<&str>,
+        options: &RunOptions,
+    ) -> Command {
         let mut command = self.command(options);
-        command.args([
-            "drafting",
-            "fetch",
-            "--config",
-            config,
-            "--mode",
-            mode,
-            "--if-needed",
-            "--output",
-            "jsonl",
-        ]);
+        command.args(["drafting", "fetch", "--config", config, "--mode", mode]);
+        add_data_dir(&mut command, data_dir);
+        command.args(["--if-needed", "--output", "jsonl"]);
         command
     }
 
@@ -874,5 +874,47 @@ fn truncate(text: &str, max: usize) -> String {
             end -= 1;
         }
         format!("{}…", &text[..end])
+    }
+}
+
+/// 给草稿命令加 `--data-dir`：第三方家族指定了独立目录时，草稿文件跟着它走。
+fn add_data_dir(command: &mut Command, data_dir: Option<&str>) {
+    if let Some(dir) = data_dir.map(str::trim).filter(|dir| !dir.is_empty()) {
+        command.args(["--data-dir", dir]);
+    }
+}
+
+/// 第三方安装器的独立设置：`data_dir` 指向该家族的数据根目录。
+/// 安装器会读写这个文件，全局设置（官方模型使用的 data_dir）因此保持不变。
+fn third_party_settings(family: &crate::third_party::Family, root: &Path) -> Option<PathBuf> {
+    let dir = crate::storage::app_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let name: String = family
+        .family
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let path = dir.join(format!("cli-settings-{name}.json"));
+    let install_dir = crate::model::default_portable_root().join("install");
+    let value = serde_json::json!({
+        "data_dir": root.to_string_lossy(),
+        "installs": [install_dir.to_string_lossy()],
+    });
+    let bytes = serde_json::to_vec_pretty(&value).ok()?;
+    match std::fs::write(&path, bytes) {
+        Ok(()) => Some(path),
+        Err(error) => {
+            eprintln!(
+                "third-party settings could not be written ({}): {error}",
+                path.display()
+            );
+            None
+        }
     }
 }
