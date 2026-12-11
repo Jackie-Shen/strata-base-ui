@@ -877,6 +877,14 @@ fn truncate(text: &str, max: usize) -> String {
     }
 }
 
+/// 名称的稳定短哈希（同一次运行和下次运行一致），用于给第三方 settings 文件去重。
+fn short_hash(text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    format!("{:08x}", hasher.finish() as u32)
+}
+
 /// 给草稿命令加 `--data-dir`：第三方家族指定了独立目录时，草稿文件跟着它走。
 fn add_data_dir(command: &mut Command, data_dir: Option<&str>) {
     if let Some(dir) = data_dir.map(str::trim).filter(|dir| !dir.is_empty()) {
@@ -900,7 +908,12 @@ fn third_party_settings(family: &crate::third_party::Family, root: &Path) -> Opt
             }
         })
         .collect();
-    let path = dir.join(format!("cli-settings-{name}.json"));
+    // 名称清洗后可能撞车（例如 "a b" 与 "a-b"），带上家族名的短哈希保证每个家族
+    // 都有自己的一份 settings，不会互相改掉 data_dir。
+    let path = dir.join(format!(
+        "cli-settings-{name}-{}.json",
+        short_hash(&family.family)
+    ));
     let install_dir = crate::model::default_portable_root().join("install");
     let value = serde_json::json!({
         "data_dir": root.to_string_lossy(),

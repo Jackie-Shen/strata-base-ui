@@ -117,9 +117,19 @@ impl Family {
     /// 本家族的模型文件目录：有 `data_dir` 时为 `<data_dir>\models\<folder>`，
     /// 否则用界面设置里的全局模型目录。已有安装的绝对路径不受影响。
     pub fn model_folder(&self, models_root: &Path) -> PathBuf {
+        // 配置里漏写 folder 时不能让文件直接落到 models 根目录：退回 family 名，
+        // 两者都没有时才用一个固定的兜底名。
+        let folder = self.folder.trim();
+        let name = if !folder.is_empty() {
+            folder
+        } else if !self.family.trim().is_empty() {
+            self.family.trim()
+        } else {
+            "third-party"
+        };
         match self.data_root() {
-            Some(root) => root.join("models").join(&self.folder),
-            None => models_root.join(&self.folder),
+            Some(root) => root.join("models").join(name),
+            None => models_root.join(name),
         }
     }
 }
@@ -240,6 +250,12 @@ mod tests {
         // 空字符串按未配置处理，避免配置里留一个空字段就改变落点。
         family.data_dir = Some("  ".to_owned());
         assert_eq!(family.data_root(), None);
+
+        // 漏写 folder 时退回 family 名，不会把文件直接倒进 models 根目录。
+        family.folder = "  ".to_owned();
+        assert_eq!(family.model_folder(&global), global.join(&family.family));
+        family.folder = "qwen4-uncensored".to_owned();
+        family.data_dir = None;
     }
 
     #[test]
