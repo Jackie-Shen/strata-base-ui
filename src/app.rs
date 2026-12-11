@@ -406,6 +406,20 @@ pub struct App {
     draft_check_seq: u64,
 }
 
+/// 已绑定配置在模型列表刷新时，只同步由安装记录派生的字段。
+/// 图片输入开关和编码器设备是用户保存的配置（profiles.json），
+/// 不能拿安装记录里的默认值覆盖，否则保存后重启会回退。
+fn refresh_discovered_metadata(profile: &mut Profile, model: &DiscoveredModel) {
+    profile.model = service::model_display_name(&model.name);
+    profile.quant = service::quant_for_name(&model.name);
+    profile.model_id = if model.model_id.is_empty() {
+        model.id.clone()
+    } else {
+        model.model_id.clone()
+    };
+    profile.engine_component = model.engine_component.clone();
+}
+
 /// 把一个已安装模型的元数据写入配置（不处理 CLI profile 名的唯一性）。
 fn apply_discovered(profile: &mut Profile, model: &DiscoveredModel) {
     profile.model = service::model_display_name(&model.name);
@@ -1619,16 +1633,7 @@ impl App {
                     profile.source_config = Some(model.source_config.clone());
                     profile.missing = !std::path::Path::new(&model.source_config).is_file();
                 }
-                profile.model = service::model_display_name(&model.name);
-                profile.quant = service::quant_for_name(&model.name);
-                profile.images = model.images;
-                profile.vision_gpu = model.vision_gpu;
-                profile.model_id = if model.model_id.is_empty() {
-                    model.id.clone()
-                } else {
-                    model.model_id.clone()
-                };
-                profile.engine_component = model.engine_component.clone();
+                refresh_discovered_metadata(profile, model);
             }
         }
 
@@ -4667,6 +4672,35 @@ fn summarize_update(value: &serde_json::Value) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refreshing_models_keeps_saved_image_settings() {
+        let mut profile = service::blank_profile(1);
+        profile.source_config = Some("run.json".to_owned());
+        profile.images = false;
+        profile.vision_gpu = false;
+        let model = DiscoveredModel {
+            id: "qwen4-35b-a3b-ud-q4_k_xl".to_owned(),
+            name: "qwen4-35b-a3b-ud-q4_k_xl".to_owned(),
+            source_config: "run.json".to_owned(),
+            context_tokens: Some(524_288),
+            aliases: "qwen4-35b".to_owned(),
+            api_key: String::new(),
+            drafting: Drafting::DFlash,
+            images: true,
+            vision_gpu: true,
+            model_id: "qwen4-35b-a3b-ud-q4_k_xl".to_owned(),
+            engine_component: "strata-q4-lite".to_owned(),
+        };
+
+        refresh_discovered_metadata(&mut profile, &model);
+
+        // 图片开关与设备是用户设置，模型刷新不能把它们改回安装记录的默认值。
+        assert!(!profile.images);
+        assert!(!profile.vision_gpu);
+        assert_eq!(profile.quant, "UD-Q4_K_XL");
+        assert_eq!(profile.engine_component, "strata-q4-lite");
+    }
 
     #[test]
     fn parses_engine_download_total() {
