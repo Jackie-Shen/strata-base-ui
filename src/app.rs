@@ -4740,6 +4740,11 @@ async fn run_installer_jsonl(
     // 交给下面的轮询按 `.part` 文件大小补出真实进度。
     let engine_total: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     let stderr_total = engine_total.clone();
+    // 安装器失败时 JSONL 只给一句“command failed (exit 1)”，真正的原因（Python
+    // traceback、打不开文件、磁盘不足）在 stderr 里。保留末尾若干行，失败时带给界面。
+    let stderr_tail: Arc<Mutex<std::collections::VecDeque<String>>> =
+        Arc::new(Mutex::new(std::collections::VecDeque::new()));
+    let stderr_sink = stderr_tail.clone();
     let stderr_task = child.stderr.take().map(|stderr| {
         let tx = tx.clone();
         tokio::spawn(async move {
@@ -4751,16 +4756,31 @@ async fn run_installer_jsonl(
                     if text.is_empty() {
                         continue;
                     }
+                    if let Ok(mut tail) = stderr_sink.lock() {
+                        if tail.len() >= 200 {
+                            tail.pop_front();
+                        }
+                        tail.push_back(text.to_owned());
+                    }
                     if let Some(total) = engine_download_total(text) {
                         if let Ok(mut slot) = stderr_total.lock() {
                             *slot = Some(total);
                         }
                     }
                     let lower = text.to_ascii_lowercase();
+                    // 准备模型（拆分 trunk、打包、取 MTP 张量）没有字节事件，但工具会打印
+                    // 进度行；转发给弹窗，免得看起来像卡死而被中途取消。
+                    let tensor_progress = text.chars().next().is_some_and(|c| c.is_ascii_digit())
+                        && lower.ends_with("tensors");
                     if lower.starts_with("downloading ")
                         || lower.contains("modelscope")
                         || lower.contains("hugging face")
                         || lower.contains("engine component")
+                        || lower.starts_with("preparing the trunk")
+                        || lower.starts_with("wrote ")
+                        || lower.starts_with("mtp draft layer:")
+                        || tensor_progress
+                        || lower.contains("traceback")
                     {
                         let _ = tx.send(DownloadEvent::Detail(text.to_owned()));
                     }
@@ -4914,8 +4934,49 @@ async fn run_installer_jsonl(
         if message.is_empty() {
             message = "安装器未正常完成".to_owned();
         }
+        if let Ok(tail) = stderr_tail.lock() {
+            let detail = stderr_tail_text(&tail);
+            if !detail.is_empty() && !message.contains(&detail) {
+                message.push('\n');
+                message.push_str(&detail);
+                let _ = tx.send(DownloadEvent::Detail(detail));
+            }
+        }
     }
     (ok, message)
+}
+
+/// 安装器 stderr 末尾里对排查有用的一段：去掉逐张量进度，保留最后 12 行，
+/// 过长时截断，避免弹窗被整段 traceback 撑满。
+fn stderr_tail_text(tail: &std::collections::VecDeque<String>) -> String {
+    let noise = |line: &str| {
+        let lower = line.trim().to_ascii_lowercase();
+        let tensor_progress = line
+            .trim()
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_digit())
+            && lower.ends_with("tensors");
+        lower.starts_with("mtp draft layer:")
+            || lower.starts_with("downloading ")
+            || lower.ends_with(" done")
+            || lower.starts_with("[ok]")
+            || lower.starts_with("[!]")
+            || tensor_progress
+    };
+    let lines: Vec<&str> = tail
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty() && !noise(line))
+        .collect();
+    let start = lines.len().saturating_sub(12);
+    let mut text = lines[start..].join("\n");
+    const LIMIT: usize = 1600;
+    if text.chars().count() > LIMIT {
+        let skip = text.chars().count() - LIMIT;
+        text = text.chars().skip(skip).collect();
+    }
+    text
 }
 
 fn poll_due(last_poll: Option<Instant>, seconds: u64) -> bool {
@@ -5257,5 +5318,28 @@ mod tests {
         assert_eq!(newest_part_bytes(&dir.join("missing"), since), None);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stderr_tail_keeps_the_error_and_drops_progress() {
+        let mut tail = std::collections::VecDeque::new();
+        for line in [
+            "  [ok] engine ready",
+            "  MTP draft layer:   0.02 / 1.72 GB (1%)",
+            "64 tensors",
+            "  > python.exe tools/qwen4_split_gguf.py --gguf model.gguf",
+            "Traceback (most recent call last):",
+            "OSError: [Errno 28] No space left on device",
+        ] {
+            tail.push_back(line.to_owned());
+        }
+        let text = stderr_tail_text(&tail);
+        assert!(text.contains("Traceback"));
+        assert!(text.contains("No space left on device"));
+        assert!(text.contains("qwen4_split_gguf.py"));
+        // 进度行不该占据失败说明。
+        assert!(!text.contains("MTP draft layer"));
+        assert!(!text.contains("64 tensors"));
+        assert!(!text.contains("[ok]"));
     }
 }
