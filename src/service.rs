@@ -37,6 +37,68 @@ const RESERVED_ARGS: &[&str] = &[
     "--ready-file",
 ];
 
+/// Qwen4-35B-A3B 的训练上下文。上下文超过它时上游 setup 会写
+/// `--rope-scaling yarn --rope-scale <ctx / 262144>`，否则引擎启动时会警告
+/// "past the model's trained context ... and no rope scaling is active"。
+const QWEN4_TRAINED_CONTEXT: u64 = 262_144;
+
+/// 运行配置是否属于 Qwen4-35B-A3B 家族（官方 UD-Q4_K_XL 与第三方构建共用 `qwen4exp_*`）。
+fn config_is_qwen4(config: &Value) -> bool {
+    let arch = config
+        .get("arch")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let name = config
+        .get("model_name")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    arch.starts_with("qwen4") || name.starts_with("qwen4-35b-a3b")
+}
+
+/// 把表单里的额外参数合并进已有的 `user_args`：表单管理的 flag 覆盖，其余（例如从上游
+/// 承接来的手工参数）保留，同一个 flag 只留一份。
+fn merge_user_args(existing: &[Value], managed: Vec<Vec<Value>>) -> Vec<Value> {
+    let managed_flags: std::collections::HashSet<&str> = managed
+        .iter()
+        .filter_map(|group| group.first().and_then(Value::as_str))
+        .collect();
+    let mut out = Vec::new();
+    let mut skip = false;
+    for item in existing {
+        if let Some(text) = item.as_str()
+            && text.starts_with("--")
+        {
+            skip = managed_flags.contains(text);
+        }
+        if !skip {
+            out.push(item.clone());
+        }
+    }
+    for group in managed {
+        out.extend(group);
+    }
+    out
+}
+
+/// 把 Qwen4 的 RoPE 扩展对齐到当前上下文：超过 262144 时补 yarn 和倍数，
+/// 回到训练长度以内时去掉（配置由源文件重写，不能残留上一次的高上下文参数）。
+/// 额外启动参数随后覆盖，用户显式写的 `--rope-scaling` / `--rope-scale` 仍然优先。
+fn apply_qwen4_rope_scaling(args: &mut Vec<Value>, context_tokens: u64) {
+    remove_arg(args, "--rope-scaling");
+    remove_arg(args, "--rope-scale");
+    if context_tokens <= QWEN4_TRAINED_CONTEXT {
+        return;
+    }
+    let factor = context_tokens as f64 / QWEN4_TRAINED_CONTEXT as f64;
+    let text = if factor.fract() == 0.0 {
+        (factor as u64).to_string()
+    } else {
+        format!("{factor}")
+    };
+    set_arg(args, "--rope-scaling", "yarn");
+    set_arg(args, "--rope-scale", &text);
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RuntimeInfo {
     pub state: String,
@@ -579,6 +641,7 @@ pub fn write_run_config(profile: &Profile, models_root: Option<&Path>) -> Result
         repair_model_paths(&mut config, root);
     }
     let has_vision = has_vision_section(&config);
+    let qwen4 = config_is_qwen4(&config);
     let Some(object) = config.as_object_mut() else {
         return Err("模型运行配置不是 JSON 对象".to_owned());
     };
@@ -639,17 +702,37 @@ pub fn write_run_config(profile: &Profile, models_root: Option<&Path>) -> Result
         .unwrap_or_default();
 
     set_arg(&mut args, "--max-context", &context_tokens.to_string());
+    if qwen4 {
+        apply_qwen4_rope_scaling(&mut args, u64::from(context_tokens));
+    }
+    let existing_user_args = object
+        .get("user_args")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut managed_user_args = Vec::new();
     for arg in &profile.user_args {
         let key = arg.key.trim();
         if key.is_empty() || !key.starts_with("--") || RESERVED_ARGS.contains(&key) {
             continue;
         }
-        remove_arg(&mut args, key);
-        args.push(Value::from(key.to_owned()));
+        let mut group = vec![Value::from(key.to_owned())];
         if !arg.value.trim().is_empty() {
-            args.push(Value::from(arg.value.trim().to_owned()));
+            group.push(Value::from(arg.value.trim().to_owned()));
         }
+        remove_arg(&mut args, key);
+        args.extend(group.iter().cloned());
+        managed_user_args.push(group);
     }
+    // 与上游 `user_args.stamp()` 一致：UI 自己写入的改动也要记进 user_args / args_written，
+    // 否则下次 setup 会把“上下文/预留显存”当成手工改动，或把参数当历史残留丢掉。
+    let merged_user_args = merge_user_args(&existing_user_args, managed_user_args);
+    if merged_user_args.is_empty() {
+        object.remove("user_args");
+    } else {
+        object.insert("user_args".to_owned(), Value::Array(merged_user_args));
+    }
+    object.insert("args_written".to_owned(), Value::Array(args.clone()));
     object.insert("args".to_owned(), Value::Array(args));
 
     let path = storage::run_config_path(&profile.cli_profile);
@@ -1345,7 +1428,8 @@ mod tests {
             "model_name": "test-model",
             "api_key": "plaintext-should-not-copy",
             "vision": {"mmproj": "mmproj.gguf"},
-            "args": ["--max-context", "4096", "--keep"]
+            "args": ["--max-context", "4096", "--keep"],
+            "user_args": ["--threads", "4", "--vram-reserve-mib", "512"]
         });
         std::fs::write(&source, serde_json::to_vec_pretty(&source_value).unwrap()).unwrap();
 
@@ -1383,8 +1467,81 @@ mod tests {
         assert!(has_pair("--max-context", "204800"));
         assert!(has_pair("--threads", "8"));
         assert!(!has_pair("--host", "0.0.0.0"));
+        // UI 自己写进去的参数要同步到 user_args / args_written，setup 才不会再当成手工改动；
+        // 表单没管理的上游参数（预留显存）保留，同名参数只留表单的值。
+        assert_eq!(value["args_written"], value["args"]);
+        assert_eq!(
+            value["user_args"],
+            serde_json::json!(["--vram-reserve-mib", "512", "--threads", "8"])
+        );
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn run_config_derives_qwen4_rope_scaling_from_context() {
+        let dir = std::env::temp_dir().join(format!("strata-rope-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let source = dir.join("source-config.json");
+        let source_value = serde_json::json!({
+            "arch": "qwen4exp_q4_lite",
+            "model_name": "qwen4-35b-a3b-ud-q4_k_xl",
+            "args": ["--max-context", "131072", "--rope-scaling", "linear", "--rope-scale", "3", "--keep"]
+        });
+        std::fs::write(&source, serde_json::to_vec_pretty(&source_value).unwrap()).unwrap();
+
+        let mut profile = blank_profile(100);
+        profile.cli_profile = format!("baseui-rope-{}", std::process::id());
+        profile.source_config = Some(source.to_string_lossy().to_string());
+        profile.context = 512;
+
+        let path = write_run_config(&profile, None).expect("write config");
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let args = value["args"].as_array().unwrap();
+        let has_pair = |a: &str, b: &str| {
+            args.windows(2)
+                .any(|w| w[0].as_str() == Some(a) && w[1].as_str() == Some(b))
+        };
+        assert!(has_pair("--max-context", "524288"));
+        assert!(has_pair("--rope-scaling", "yarn"));
+        assert!(has_pair("--rope-scale", "2"));
+        assert!(!has_pair("--rope-scaling", "linear"));
+        assert!(!has_pair("--rope-scale", "3"));
+        assert_eq!(value["args_written"], value["args"]);
+
+        // 回到训练长度以内：上一次的高上下文 RoPE 参数不能留下。
+        profile.context = 128;
+        let path = write_run_config(&profile, None).expect("rewrite config");
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let args = value["args"].as_array().unwrap();
+        assert!(!args.iter().any(|item| {
+            matches!(item.as_str(), Some("--rope-scaling") | Some("--rope-scale"))
+        }));
+        assert_eq!(value["args_written"], value["args"]);
+
+        // 非 Qwen4 的模型保持原样，不按 262144 去改它们的 RoPE 设置。
+        let other = dir.join("other-config.json");
+        let other_value = serde_json::json!({
+            "arch": "other_arch",
+            "model_name": "other-model",
+            "args": ["--max-context", "131072", "--rope-scaling", "linear", "--rope-scale", "3"]
+        });
+        std::fs::write(&other, serde_json::to_vec_pretty(&other_value).unwrap()).unwrap();
+        profile.source_config = Some(other.to_string_lossy().to_string());
+        let path = write_run_config(&profile, None).expect("write other config");
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let args = value["args"].as_array().unwrap();
+        assert!(args.windows(2).any(|w| {
+            w[0].as_str() == Some("--rope-scaling") && w[1].as_str() == Some("linear")
+        }));
+
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&source);
+        let _ = std::fs::remove_file(&other);
         let _ = std::fs::remove_dir(&dir);
     }
 
