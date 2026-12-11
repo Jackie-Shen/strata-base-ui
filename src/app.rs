@@ -1100,15 +1100,12 @@ impl App {
             self.dialog = Some(Dialog::Download);
             return Task::none();
         }
-        let (models_root, tokenizer) = self.custom_install_paths();
-        let Some(tokenizer) = tokenizer else {
-            self.toast(self.lang().custom_tokenizer_missing());
-            return Task::none();
-        };
+        // tokenizer 不在这里准备：Qwen4 安装器会优先用本机已有的 HF tokenizer，
+        // 没有就按固定大小/SHA-256 从官方源下载（tokenizer-compat 的四个文件）。
+        let models_root = self.settings.models_dir();
         let steps = [
             self.lang().download_stage_model().to_owned(),
             self.lang().download_stage_vision().to_owned(),
-            self.lang().download_stage_tokenizer().to_owned(),
             self.lang().download_stage_register().to_owned(),
         ];
         let profile_id = self.selected_profile().id;
@@ -1142,40 +1139,9 @@ impl App {
         let options = self.long_options();
         let proxy = (!self.settings.proxy.trim().is_empty()).then(|| self.settings.proxy.clone());
         Task::run(
-            third_party_download_stream(
-                cli,
-                options,
-                build,
-                models_root,
-                tokenizer,
-                steps,
-                proxy,
-                control,
-            ),
+            third_party_download_stream(cli, options, build, models_root, steps, proxy, control),
             move |event| Message::DownloadProgress(seq, event),
         )
-    }
-
-    /// 第三方构建的文件目录与 tokenizer 来源：优先从已安装的 Qwen4 运行配置推导。
-    ///
-    /// 官方 Qwen4 有两种布局：tokenizer 在模型目录旁（`models\<家族>\tokenizer`），
-    /// 或在 pack 目录里（`cli\packs\<模型>\tokenizer`，运行配置的 `tokenizer` 字段）。
-    /// 两种都要能认出来，否则下载会以为没有可复制的 tokenizer。
-    fn custom_install_paths(&self) -> (PathBuf, Option<PathBuf>) {
-        let root = self.settings.models_dir();
-        let tokenizer = self
-            .available_models
-            .iter()
-            .filter(|model| is_qwen4_model(model))
-            .filter_map(|model| service::read_config(Path::new(&model.source_config)))
-            .flat_map(|config| tokenizer_candidates(&config))
-            .find(|path| path.join("tokenizer.json").is_file())
-            .or_else(|| {
-                let path = root.join("qwen4-35b-a3b").join("tokenizer");
-                path.join("tokenizer.json").is_file().then_some(path)
-            })
-            .or_else(|| find_pack_tokenizer(&root));
-        (root, tokenizer)
     }
 
     /// 只下载已安装模型缺的预测草稿（不重新安装模型）。
@@ -4427,8 +4393,7 @@ fn third_party_download_stream(
     options: RunOptions,
     build: &'static crate::third_party::Build,
     models_root: PathBuf,
-    tokenizer: PathBuf,
-    steps: [String; 4],
+    steps: [String; 3],
     proxy: Option<String>,
     control: Arc<DownloadControl>,
 ) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
@@ -4478,13 +4443,8 @@ fn third_party_download_stream(
             return;
         }
 
+        // tokenizer 交给安装器：先用本机 HF tokenizer，没有就从官方源按 SHA-256 下载。
         let _ = tx.send(DownloadEvent::Step(steps[2].clone()));
-        if let Err(error) = copy_tokenizer(&tokenizer, &dir.join("tokenizer")).await {
-            stop(&tx, error);
-            return;
-        }
-
-        let _ = tx.send(DownloadEvent::Step(steps[3].clone()));
         let (ok, message) = run_installer_jsonl(
             cli.install_custom(build, &dir, &options),
             &tx,
@@ -4599,72 +4559,6 @@ async fn download_third_party_file(
     } else {
         last
     })
-}
-
-/// 上游安装器要求模型目录旁有 HF tokenizer；从已安装的 Qwen4 模型复制一份。
-async fn copy_tokenizer(source: &Path, dest: &Path) -> Result<(), String> {
-    if dest.join("tokenizer.json").is_file() {
-        return Ok(());
-    }
-    tokio::fs::create_dir_all(dest)
-        .await
-        .map_err(|error| format!("无法创建 {}：{error}", dest.display()))?;
-    for name in [
-        "tokenizer.json",
-        "tokenizer_config.json",
-        "chat_template.jinja",
-        "generation_config.json",
-    ] {
-        let from = source.join(name);
-        if from.is_file() {
-            tokio::fs::copy(&from, dest.join(name))
-                .await
-                .map_err(|error| format!("复制 {name} 失败：{error}"))?;
-        }
-    }
-    if dest.join("tokenizer.json").is_file() {
-        Ok(())
-    } else {
-        Err("tokenizer 复制失败：缺少 tokenizer.json".to_owned())
-    }
-}
-
-/// 只把 Qwen4 家族的已安装模型当作 tokenizer 来源，避免复制到别的模型的词表。
-fn is_qwen4_model(model: &DiscoveredModel) -> bool {
-    [&model.id, &model.name, &model.model_id, &model.base_family]
-        .iter()
-        .any(|value| value.to_ascii_lowercase().contains("qwen4"))
-}
-
-/// 一个运行配置可能指向的 tokenizer 目录，按可信度排序。
-fn tokenizer_candidates(config: &serde_json::Value) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(value) = config.get("tokenizer").and_then(serde_json::Value::as_str) {
-        let path = PathBuf::from(value.trim());
-        if !path.as_os_str().is_empty() {
-            candidates.push(path);
-        }
-    }
-    if let Some(pack) = service::config_arg_path(config, &["--pack"]) {
-        candidates.push(pack.join("tokenizer"));
-    }
-    if let Some(native) = service::config_arg_path(config, &["--native", "--model", "--model-path"])
-    {
-        if let Some(folder) = native.parent() {
-            candidates.push(folder.join("tokenizer"));
-        }
-    }
-    candidates
-}
-
-/// 老布局把 tokenizer 放在模型目录旁，新布局放在 `cli\packs\<模型>\tokenizer`。
-fn find_pack_tokenizer(models_root: &Path) -> Option<PathBuf> {
-    let packs = models_root.parent()?.join("packs");
-    std::fs::read_dir(packs)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path().join("tokenizer"))
-        .find(|path| path.join("tokenizer.json").is_file())
 }
 
 /// 只补预测草稿的下载流：用运行配置定位数据目录；没有配置时退回家族/模型名。
@@ -5221,46 +5115,6 @@ mod tests {
         assert!(!disk[0].dirty);
         assert_eq!(disk[1].id, 2);
         assert_eq!(disk[1].context, 64);
-    }
-
-    #[test]
-    fn tokenizer_candidates_cover_pack_and_model_layouts() {
-        let config: serde_json::Value = serde_json::json!({
-            "tokenizer": "D:\\app\\cli\\packs\\qwen4-pack\\tokenizer",
-            "args": [
-                "--pack", "D:\\app\\cli\\packs\\qwen4-pack",
-                "--native", "D:\\app\\cli\\models\\qwen4-35b-a3b\\trunk40.gguf",
-            ],
-        });
-
-        let candidates = tokenizer_candidates(&config);
-
-        assert_eq!(
-            candidates.first(),
-            Some(&PathBuf::from(r"D:\app\cli\packs\qwen4-pack\tokenizer"))
-        );
-        assert!(candidates.contains(&PathBuf::from(r"D:\app\cli\packs\qwen4-pack\tokenizer")));
-        assert!(
-            candidates
-                .iter()
-                .any(|path| path.ends_with(Path::new("qwen4-35b-a3b").join("tokenizer")))
-        );
-    }
-
-    #[test]
-    fn tokenizer_candidates_fall_back_to_args_without_field() {
-        let config: serde_json::Value = serde_json::json!({
-            "args": [
-                "--native", "D:\\app\\models\\qwen4-35b-a3b\\trunk40.gguf",
-            ],
-        });
-
-        let candidates = tokenizer_candidates(&config);
-
-        assert_eq!(
-            candidates,
-            vec![PathBuf::from(r"D:\app\models\qwen4-35b-a3b\tokenizer")]
-        );
     }
 
     #[test]

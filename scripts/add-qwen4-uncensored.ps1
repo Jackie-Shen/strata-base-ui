@@ -13,7 +13,8 @@
 #   .\scripts\add-qwen4-uncensored.ps1 -ModelDir 'E:\models\qwen4-uncensored' -VerifySha
 #
 # 说明：这一份是单文件 GGUF，PLE n-gram 表在同一个文件里，所以 shard1 与 shard2
-# 都指向它；tokenizer 从现有官方 Qwen4 目录复制（仓库本身不带 tokenizer 文件）。
+# 都指向它；tokenizer 会优先用本机已有的官方 Qwen4 tokenizer，没有就由安装器
+# 从官方源按固定大小/SHA-256 下载（仓库本身不带 tokenizer 文件）。
 # MTP 固定关闭：主文件不含 blk.40，也没有为这份微调生成可用的 MTP 层；
 # 预测草稿只支持 DFlash2。
 #
@@ -132,7 +133,10 @@ foreach ($item in $required) {
 # ---------------------------------------------------------------- tokenizer
 $tokenizerDir = Join-Path $ModelDir 'tokenizer'
 $tokenizerFiles = @('tokenizer.json', 'tokenizer_config.json', 'chat_template.jinja', 'generation_config.json')
-$haveTokenizer = Test-Path -LiteralPath (Join-Path $tokenizerDir 'tokenizer.json')
+# 只复制「HF 格式」的 tokenizer（同时有 tokenizer.json 与 tokenizer_config.json）；
+# pack 布局里的 tokenizer.json 只是 536 字节的配置，复制过去会让安装器解析失败。
+$haveTokenizer = (Test-Path -LiteralPath (Join-Path $tokenizerDir 'tokenizer.json')) -and
+    (Test-Path -LiteralPath (Join-Path $tokenizerDir 'tokenizer_config.json'))
 if (-not $haveTokenizer) {
     $sources = @()
     if ($TokenizerSource) {
@@ -140,7 +144,8 @@ if (-not $haveTokenizer) {
     }
     $sources += (Join-Path (Split-Path -Parent $ModelDir) 'qwen4-35b-a3b\tokenizer')
     foreach ($source in $sources) {
-        if (-not (Test-Path -LiteralPath (Join-Path $source 'tokenizer.json'))) {
+        if (-not (Test-Path -LiteralPath (Join-Path $source 'tokenizer.json')) -or
+            -not (Test-Path -LiteralPath (Join-Path $source 'tokenizer_config.json'))) {
             continue
         }
         New-Item -ItemType Directory -Force -Path $tokenizerDir | Out-Null
@@ -150,7 +155,8 @@ if (-not $haveTokenizer) {
                 Copy-Item -LiteralPath $from -Destination (Join-Path $tokenizerDir $name) -Force
             }
         }
-        $haveTokenizer = Test-Path -LiteralPath (Join-Path $tokenizerDir 'tokenizer.json')
+        $haveTokenizer = (Test-Path -LiteralPath (Join-Path $tokenizerDir 'tokenizer.json')) -and
+            (Test-Path -LiteralPath (Join-Path $tokenizerDir 'tokenizer_config.json'))
         if ($haveTokenizer) {
             Write-Step "tokenizer 已复制：$source -> $tokenizerDir"
             break
@@ -158,7 +164,7 @@ if (-not $haveTokenizer) {
     }
 }
 if (-not $haveTokenizer) {
-    Fail "找不到 tokenizer 文件" "用 -TokenizerSource 指定已有 Qwen4 目录下的 tokenizer 文件夹（应含 tokenizer.json）。"
+    Write-Step "本机没有可复制的 Qwen4 tokenizer：安装器会从官方源下载（约 13 MB，按 SHA-256 校验）"
 }
 
 # ---------------------------------------------------------------- 磁盘与目录

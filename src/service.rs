@@ -353,18 +353,6 @@ pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
     out
 }
 
-/// 从运行配置的 `args` 里取一个带值的参数（例如 `--native` 的模型路径）。
-pub fn config_arg_path(config: &Value, flags: &[&str]) -> Option<PathBuf> {
-    let args = config.get("args")?.as_array()?;
-    for pair in args.windows(2) {
-        let key = pair[0].as_str()?;
-        if flags.contains(&key) {
-            return Some(PathBuf::from(pair[1].as_str()?));
-        }
-    }
-    None
-}
-
 pub fn profiles_from_models<'a>(
     models: impl IntoIterator<Item = &'a DiscoveredModel>,
 ) -> Vec<Profile> {
