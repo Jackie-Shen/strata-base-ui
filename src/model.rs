@@ -220,6 +220,12 @@ pub struct Profile {
     /// 模型运行配置中的引擎组件（`exe: component:strata-engine`），用于引擎引用统计。
     #[serde(default)]
     pub engine_component: String,
+    /// 该配置来自上游的自有构建（`strata install --gguf-dir --custom-label`）。
+    #[serde(default)]
+    pub custom: bool,
+    /// 自有构建按哪个官方家族/规格运行，例如 `qwen4-35b-a3b · UD-Q4_K_XL`；官方模型为空。
+    #[serde(default)]
+    pub custom_base: String,
 }
 
 impl Profile {
@@ -255,6 +261,8 @@ impl Profile {
             cli_profile: String::new(),
             model_id: String::new(),
             engine_component: String::new(),
+            custom: false,
+            custom_base: String::new(),
         }
     }
 
@@ -900,6 +908,14 @@ pub struct DiscoveredModel {
     pub vision_gpu: bool,
     pub model_id: String,
     pub engine_component: String,
+    /// 上游 `models list` 标注的自有构建（`"custom": true`）。
+    pub custom: bool,
+    /// 自有构建按哪个官方家族运行（`base_family`），例如 `qwen4-35b-a3b`。
+    pub base_family: String,
+    /// 自有构建按哪个官方规格运行（`base_model`），例如 `UD-Q4_K_XL`。
+    pub base_model: String,
+    /// 自有构建权重文件的实际字节数（`custom_bytes`），未知时为 `None`。
+    pub custom_bytes: Option<u64>,
 }
 
 /// Strata 模型目录中的一个家族（如 `Qwen4-35B-A3B`），`title` 是界面展示名。
@@ -922,6 +938,8 @@ pub struct CatalogSize {
     pub model: String,
     /// 该量化是否支持图片输入；不支持时界面不应提供开启选项。
     pub images: bool,
+    /// 第三方仓库构建的 id（`third_party::build`）；`None` 表示上游官方目录。
+    pub third_party: Option<String>,
 }
 
 /// 模型下拉项：`id` 用于回查清单，`label` 是去掉量化后缀的展示名。
@@ -931,6 +949,8 @@ pub struct ModelChoice {
     pub label: String,
     /// 仅用于下拉展示的后缀（例如「已下载」），不参与匹配。
     pub note: String,
+    /// 上游自有构建（`strata install --gguf-dir --custom-label`）：下拉里排在官方模型之后。
+    pub custom: bool,
 }
 
 impl ModelChoice {
@@ -939,12 +959,19 @@ impl ModelChoice {
             id: id.into(),
             label: label.into(),
             note: String::new(),
+            custom: false,
         }
     }
 
     /// 给下拉项附加展示后缀；`label` 本身保持干净，仍可用于匹配。
     pub fn with_note(mut self, note: impl Into<String>) -> Self {
         self.note = note.into();
+        self
+    }
+
+    /// 标记为自有构建，排序时排在官方模型之后。
+    pub fn with_custom(mut self) -> Self {
+        self.custom = true;
         self
     }
 }

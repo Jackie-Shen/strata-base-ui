@@ -15,6 +15,7 @@ mod service;
 mod storage;
 mod telemetry;
 mod theme;
+mod third_party;
 mod tray;
 mod ui;
 

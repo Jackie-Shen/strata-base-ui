@@ -168,10 +168,35 @@ pub fn discovered_models(value: &Value) -> Vec<DiscoveredModel> {
             vision_gpu: config_vision_gpu(&config),
             model_id: config_string(&config, "model_name"),
             engine_component: config_engine_component(&config),
+            custom: model
+                .get("custom")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            base_family: model
+                .get("base_family")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            base_model: model
+                .get("base_model")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+            custom_bytes: model.get("custom_bytes").and_then(Value::as_u64),
         });
     }
 
     out
+}
+
+/// 自有构建的展示说明：`qwen4-35b-a3b · UD-Q4_K_XL`，缺项时只用有的那一项。
+pub fn custom_base_label(family: &str, model: &str) -> String {
+    match (family.trim(), model.trim()) {
+        ("", "") => String::new(),
+        (family, "") => family.to_owned(),
+        ("", model) => model.to_owned(),
+        (family, model) => format!("{family} · {model}"),
+    }
 }
 
 pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
@@ -271,6 +296,7 @@ pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
                         .or_else(|| family.get("images"))
                         .and_then(Value::as_bool)
                         .unwrap_or(true),
+                    third_party: None,
                 });
             }
         }
@@ -307,7 +333,36 @@ pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
     let mut out = vec![flash, qwen36];
     out.extend(others);
     out.retain(|group| !group.sizes.is_empty());
+    // 第三方仓库：追加在官方家族之后；下载后按自有构建登记（不进入上游安装器）。
+    out.push(CatalogFamily {
+        family: "qwen4-uncensored".to_owned(),
+        title: crate::third_party::FAMILY_TITLE.to_owned(),
+        sizes: crate::third_party::builds()
+            .iter()
+            .map(|build| CatalogSize {
+                id: build.id.to_owned(),
+                label: build.label.to_owned(),
+                installed: false,
+                family: crate::third_party::BASE_FAMILY.to_owned(),
+                model: crate::third_party::BASE_MODEL.to_owned(),
+                images: true,
+                third_party: Some(build.id.to_owned()),
+            })
+            .collect(),
+    });
     out
+}
+
+/// 从运行配置的 `args` 里取一个带值的参数（例如 `--native` 的模型路径）。
+pub fn config_arg_path(config: &Value, flags: &[&str]) -> Option<PathBuf> {
+    let args = config.get("args")?.as_array()?;
+    for pair in args.windows(2) {
+        let key = pair[0].as_str()?;
+        if flags.contains(&key) {
+            return Some(PathBuf::from(pair[1].as_str()?));
+        }
+    }
+    None
 }
 
 pub fn profiles_from_models<'a>(
@@ -325,7 +380,11 @@ pub fn profiles_from_models<'a>(
 
             Profile {
                 id: index as u64 + 1,
-                name: model.id.clone(),
+                name: if model.custom {
+                    model.name.clone()
+                } else {
+                    model.id.clone()
+                },
                 model: model_display_name(&model.name),
                 quant: quant_for_name(&model.name),
                 context: model
@@ -349,6 +408,12 @@ pub fn profiles_from_models<'a>(
                 cli_profile: profile_id_for(&model.id),
                 model_id,
                 engine_component: model.engine_component.clone(),
+                custom: model.custom,
+                custom_base: if model.custom {
+                    custom_base_label(&model.base_family, &model.base_model)
+                } else {
+                    String::new()
+                },
             }
         })
         .collect()
@@ -656,7 +721,7 @@ pub fn read_api_key(profile: &Profile) -> String {
     profile.api_key.clone()
 }
 
-fn read_config(path: &Path) -> Option<Value> {
+pub fn read_config(path: &Path) -> Option<Value> {
     let bytes = std::fs::read(path).ok()?;
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
     serde_json::from_slice(bytes).ok()
@@ -1086,6 +1151,8 @@ pub fn blank_profile(index: u64) -> Profile {
         cli_profile: String::new(),
         model_id: String::new(),
         engine_component: String::new(),
+        custom: false,
+        custom_base: String::new(),
     }
 }
 
@@ -1174,7 +1241,7 @@ mod tests {
             ]
         });
         let families = catalog_families(&value);
-        assert_eq!(families.len(), 4);
+        assert_eq!(families.len(), 5);
         assert_eq!(families[0].title, "Qwen3.8-Flash-Next");
         assert_eq!(families[0].sizes.len(), 2);
         assert_eq!(families[0].sizes[1].label, "Swift 1.5 · IQ3_S");
@@ -1187,6 +1254,14 @@ mod tests {
         // 目录没写 images 时按支持图片处理；写了 false 的量化要如实反映。
         assert!(families[0].sizes[0].images);
         assert!(!families[3].sizes[0].images);
+        // 第三方仓库追加在官方家族之后，并带上自有构建的下载标记。
+        assert_eq!(families[4].title, crate::third_party::FAMILY_TITLE);
+        assert!(
+            families[4]
+                .sizes
+                .iter()
+                .all(|size| size.third_party.is_some())
+        );
     }
 
     #[test]
@@ -1228,6 +1303,42 @@ mod tests {
             ("Qwen3-8B".to_owned(), String::new())
         );
         assert_eq!(quant_for_name("qwen3-8b"), "—");
+    }
+
+    #[test]
+    fn discovered_models_keep_custom_build_metadata() {
+        let value = serde_json::json!({
+            "models": [{
+                "id": "qwen4-35b-a3b-custom-demo-q4-k-m",
+                "name": "Demo-Build-Q4_K_M",
+                "source_config": "__missing__.json",
+                "custom": true,
+                "display_name": "Demo-Build-Q4_K_M",
+                "base_family": "qwen4-35b-a3b",
+                "base_model": "UD-Q4_K_XL",
+                "custom_bytes": 36_007_915_296u64
+            }]
+        });
+        let models = discovered_models(&value);
+        assert_eq!(models.len(), 1);
+        assert!(models[0].custom);
+        assert_eq!(models[0].base_family, "qwen4-35b-a3b");
+        assert_eq!(models[0].base_model, "UD-Q4_K_XL");
+        assert_eq!(models[0].custom_bytes, Some(36_007_915_296));
+
+        let profiles = profiles_from_models(&models);
+        assert!(profiles[0].custom);
+        assert_eq!(profiles[0].custom_base, "qwen4-35b-a3b · UD-Q4_K_XL");
+        assert_eq!(profiles[0].model, "Demo-Build");
+        assert_eq!(profiles[0].quant, "Q4_K_M");
+    }
+
+    #[test]
+    fn custom_base_label_skips_missing_parts() {
+        assert_eq!(custom_base_label("", ""), "");
+        assert_eq!(custom_base_label("qwen", ""), "qwen");
+        assert_eq!(custom_base_label("", "Q4"), "Q4");
+        assert_eq!(custom_base_label("qwen", "Q4"), "qwen · Q4");
     }
 
     #[test]

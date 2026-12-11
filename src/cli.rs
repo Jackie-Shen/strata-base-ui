@@ -718,6 +718,43 @@ impl Cli {
         command
     }
 
+    /// 第三方仓库的自有构建：先由 App 下载文件，再用上游的
+    /// `--gguf-dir/--custom-label` 通道登记；下载步骤不经过 `strata install`。
+    pub fn install_custom(
+        &self,
+        build: &crate::third_party::Build,
+        dir: &std::path::Path,
+        options: &RunOptions,
+    ) -> Command {
+        let mut command = self.install(
+            crate::third_party::BASE_FAMILY,
+            crate::third_party::BASE_MODEL,
+            true,
+            options,
+        );
+        let main = dir.join(build.main.name).to_string_lossy().to_string();
+        let mmproj = dir
+            .join(crate::third_party::MMPROJ.name)
+            .to_string_lossy()
+            .to_string();
+        let dir_text = dir.to_string_lossy().to_string();
+        command.args([
+            "--gguf-dir".to_owned(),
+            dir_text,
+            "--gguf-file".to_owned(),
+            format!("shard1={main}"),
+            "--gguf-file".to_owned(),
+            format!("shard2={main}"),
+            "--gguf-file".to_owned(),
+            format!("mmproj={mmproj}"),
+            "--custom-label".to_owned(),
+            build.install_label.to_owned(),
+            "--mtp".to_owned(),
+            "off".to_owned(),
+        ]);
+        command
+    }
+
     /// DFlash2 预测草稿的下载命令；`--if-needed` 只在当前选择确实需要且文件缺失时下载。
     pub fn drafting_fetch(
         &self,

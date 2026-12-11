@@ -88,9 +88,7 @@ pub async fn serve(
     let listener = loop {
         match TcpListener::bind((host.as_str(), port)).await {
             Ok(listener) => break listener,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::AddrInUse && attempt < 9 =>
-            {
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse && attempt < 9 => {
                 attempt += 1;
                 tokio::time::sleep(Duration::from_millis(250)).await;
             }
@@ -187,11 +185,8 @@ async fn forward_inner(
     }
     let upstream = upstream.body(request.into_body())?;
 
-    let stream = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        TcpStream::connect(("127.0.0.1", port)),
-    )
-    .await??;
+    let stream =
+        tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(("127.0.0.1", port))).await??;
     let _ = stream.set_nodelay(true);
 
     let (mut sender, connection) = hyper::client::conn::http1::Builder::new()
@@ -376,7 +371,10 @@ mod tests {
         let streamed = request(external, "/stream").await;
         let lower = streamed.to_ascii_lowercase();
         assert!(streamed.starts_with("HTTP/1.1 200"), "{streamed}");
-        assert!(lower.contains("transfer-encoding: chunked"), "{streamed}\nseen={seen:?}");
+        assert!(
+            lower.contains("transfer-encoding: chunked"),
+            "{streamed}\nseen={seen:?}"
+        );
         assert!(!lower.contains("content-length:"), "{streamed}");
         assert!(streamed.contains("data: one"), "{streamed}");
         assert!(streamed.ends_with("0\r\n\r\n"), "{streamed:?}");
@@ -423,12 +421,7 @@ mod tests {
         let external = free_port();
         let target = Arc::new(AtomicU16::new(upstream));
         let (stop, stop_rx) = oneshot::channel();
-        let handle = tokio::spawn(serve(
-            "127.0.0.1".to_owned(),
-            external,
-            target,
-            stop_rx,
-        ));
+        let handle = tokio::spawn(serve("127.0.0.1".to_owned(), external, target, stop_rx));
         for _ in 0..200 {
             if TcpStream::connect(("127.0.0.1", external)).await.is_ok() {
                 break;
@@ -448,7 +441,8 @@ mod tests {
         println!("{text}");
         assert!(text.starts_with("HTTP/1.1 200"), "{text}");
         assert!(
-            text.to_ascii_lowercase().contains("transfer-encoding: chunked"),
+            text.to_ascii_lowercase()
+                .contains("transfer-encoding: chunked"),
             "{text}"
         );
         assert!(text.contains("data: "), "{text}");
@@ -457,4 +451,3 @@ mod tests {
         let _ = tokio::time::timeout(Duration::from_secs(2), handle).await;
     }
 }
-

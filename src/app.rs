@@ -1,6 +1,7 @@
 //! 应用状态机与消息调度。UI 只发意图、读取快照。
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -199,6 +200,8 @@ pub struct DownloadTarget {
     pub model: String,
     pub title: String,
     pub quant: String,
+    /// 第三方仓库构建 id；`None` 走上游 `strata install`。
+    pub third_party: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -418,6 +421,12 @@ fn refresh_discovered_metadata(profile: &mut Profile, model: &DiscoveredModel) {
         model.model_id.clone()
     };
     profile.engine_component = model.engine_component.clone();
+    profile.custom = model.custom;
+    profile.custom_base = if model.custom {
+        service::custom_base_label(&model.base_family, &model.base_model)
+    } else {
+        String::new()
+    };
 }
 
 /// 把一个已安装模型的元数据写入配置（不处理 CLI profile 名的唯一性）。
@@ -442,6 +451,12 @@ fn apply_discovered(profile: &mut Profile, model: &DiscoveredModel) {
     profile.vision_gpu = model.vision_gpu;
     profile.missing = false;
     profile.engine_component = model.engine_component.clone();
+    profile.custom = model.custom;
+    profile.custom_base = if model.custom {
+        service::custom_base_label(&model.base_family, &model.base_model)
+    } else {
+        String::new()
+    };
 }
 
 impl App {
@@ -829,6 +844,7 @@ impl App {
         if need_profile_id {
             profile.cli_profile = unique;
         }
+        Self::normalize_third_party_drafting(profile);
     }
 
     /// 当前配置在模型目录中对应的量化；用于判断「启动」还是「下载」。
@@ -842,6 +858,28 @@ impl App {
                         && family.title.eq_ignore_ascii_case(&profile.model))
             })
         })
+    }
+
+    /// 第三方仓库构建的单文件 GGUF 没有 MTP 层（`blk.40`），界面不提供该选项。
+    pub fn mtp_available(&self) -> bool {
+        let profile = self.selected_profile();
+        if crate::third_party::build(&profile.model_id).is_some() {
+            return false;
+        }
+        self.selected_catalog_size()
+            .map(|size| size.third_party.is_none())
+            .unwrap_or(true)
+    }
+
+    /// 第三方构建只能选 DFlash2/关闭：把继承来的 MTP/自动改成 DFlash2。
+    fn normalize_third_party_drafting(profile: &mut Profile) -> bool {
+        if crate::third_party::build(&profile.model_id).is_some()
+            && matches!(profile.drafting, Drafting::Mtp | Drafting::Auto)
+        {
+            profile.drafting = Drafting::DFlash;
+            return true;
+        }
+        false
     }
 
     /// 草稿检查的结果只有在配置/选择/运行配置都没变时才可信。
@@ -929,6 +967,7 @@ impl App {
             model: size.model.clone(),
             title: family.title.clone(),
             quant: size.label.clone(),
+            third_party: size.third_party.clone(),
         })
     }
 
@@ -962,6 +1001,11 @@ impl App {
         let Some(target) = self.download_target() else {
             return Task::none();
         };
+        if let Some(id) = target.third_party.clone()
+            && let Some(build) = crate::third_party::build(&id)
+        {
+            return self.start_third_party_download(build, target);
+        }
         let Some(cli) = self.cli.clone() else {
             return Task::none();
         };
@@ -1016,6 +1060,111 @@ impl App {
         )
     }
 
+    /// 第三方仓库的下载：App 先把 GGUF 拉到模型目录，再让上游把它登记成自有构建。
+    fn start_third_party_download(
+        &mut self,
+        build: &'static crate::third_party::Build,
+        target: DownloadTarget,
+    ) -> Task<Message> {
+        let Some(cli) = self.cli.clone() else {
+            return Task::none();
+        };
+        if self
+            .download
+            .as_ref()
+            .is_some_and(|job| job.state == DownloadState::Running)
+        {
+            self.dialog = Some(Dialog::Download);
+            return Task::none();
+        }
+        let (models_root, tokenizer) = self.custom_install_paths();
+        let Some(tokenizer) = tokenizer else {
+            self.toast(self.lang().custom_tokenizer_missing());
+            return Task::none();
+        };
+        let steps = [
+            self.lang().download_stage_model().to_owned(),
+            self.lang().download_stage_vision().to_owned(),
+            self.lang().download_stage_tokenizer().to_owned(),
+            self.lang().download_stage_register().to_owned(),
+        ];
+        let profile_id = self.selected_profile().id;
+        let title = format!("{} · {}", target.title, target.quant);
+        self.log(
+            LogLevel::Info,
+            format!("third-party download requested · {}", build.id),
+        );
+        self.download_seq = self.download_seq.wrapping_add(1);
+        let seq = self.download_seq;
+        let control = Arc::new(DownloadControl::default());
+        self.download_control = Some(control.clone());
+        let prepare = self.lang().download_stage_prepare().to_owned();
+        self.download = Some(DownloadJob {
+            profile_id,
+            seq,
+            title,
+            target,
+            steps: vec![DownloadStep {
+                title: prepare.clone(),
+                state: StepState::Running,
+            }],
+            current: prepare,
+            progress: None,
+            detail: String::new(),
+            state: DownloadState::Running,
+            draft_only: false,
+            started: Instant::now(),
+        });
+        self.dialog = Some(Dialog::Download);
+        let options = self.long_options();
+        let proxy = (!self.settings.proxy.trim().is_empty()).then(|| self.settings.proxy.clone());
+        Task::run(
+            third_party_download_stream(
+                cli,
+                options,
+                build,
+                models_root,
+                tokenizer,
+                steps,
+                proxy,
+                control,
+            ),
+            move |event| Message::DownloadProgress(seq, event),
+        )
+    }
+
+    /// 第三方构建的文件目录与 tokenizer 来源：优先从已安装的 Qwen4 运行配置推导。
+    fn custom_install_paths(&self) -> (PathBuf, Option<PathBuf>) {
+        for model in &self.available_models {
+            let Some(config) = service::read_config(Path::new(&model.source_config)) else {
+                continue;
+            };
+            let Some(native) =
+                service::config_arg_path(&config, &["--native", "--model", "--model-path"])
+            else {
+                continue;
+            };
+            let Some(folder) = native.parent() else {
+                continue;
+            };
+            let tokenizer = folder.join("tokenizer");
+            if tokenizer.join("tokenizer.json").is_file() {
+                let root = folder
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| folder.to_path_buf());
+                return (root, Some(tokenizer));
+            }
+        }
+        let root = self.settings.models_dir();
+        let tokenizer = root.join("qwen4-35b-a3b").join("tokenizer");
+        let tokenizer = tokenizer
+            .join("tokenizer.json")
+            .is_file()
+            .then_some(tokenizer);
+        (root, tokenizer)
+    }
+
     /// 只下载已安装模型缺的预测草稿（不重新安装模型）。
     fn start_draft_download(&mut self) -> Task<Message> {
         let Some(cli) = self.cli.clone() else {
@@ -1043,6 +1192,7 @@ impl App {
                 .unwrap_or_default(),
             title: profile.model.clone(),
             quant: profile.quant.clone(),
+            third_party: None,
         };
         self.log(
             LogLevel::Info,
@@ -1238,6 +1388,7 @@ impl App {
 
     /// 选中目录里的一个量化：已安装则绑定其运行配置，未安装则保留为草稿（不可启动）。
     fn select_catalog_size(&mut self, family: &CatalogFamily, size: &CatalogSize) {
+        let third_party = size.third_party.is_some();
         let installed = self
             .available_models
             .iter()
@@ -1264,6 +1415,10 @@ impl App {
             if !size.images {
                 profile.images = false;
             }
+        }
+        if third_party {
+            let profile = self.selected_profile_mut();
+            Self::normalize_third_party_drafting(profile);
         }
     }
 
@@ -1322,9 +1477,10 @@ impl App {
             return Task::none();
         };
         let target = self.internal_api_port().unwrap_or(0);
-        let same_endpoint = self.gateway.as_ref().is_some_and(|handle| {
-            handle.host == host && handle.external_port == external
-        });
+        let same_endpoint = self
+            .gateway
+            .as_ref()
+            .is_some_and(|handle| handle.host == host && handle.external_port == external);
         if same_endpoint {
             let mut retargeted = None;
             if let Some(handle) = self.gateway.as_ref() {
@@ -1513,6 +1669,28 @@ impl App {
 
         for profile in &mut self.profiles {
             if profile.dirty {
+                continue;
+            }
+            // 第三方构建没有 MTP 层：历史配置里继承的 MTP/自动改成 DFlash2。
+            if Self::normalize_third_party_drafting(profile) {
+                self.state_dirty = true;
+            }
+            // 自有构建不在官方目录里：不要用目录的标题/量化回写它的名字，只记录「自有」状态。
+            let custom = self.available_models.iter().find(|model| {
+                model.custom
+                    && ((!profile.model_id.is_empty()
+                        && (model.id.eq_ignore_ascii_case(&profile.model_id)
+                            || model.model_id.eq_ignore_ascii_case(&profile.model_id)))
+                        || profile.source_config.as_deref().is_some_and(|source| {
+                            service::same_source(&model.source_config, source)
+                        }))
+            });
+            if let Some(model) = custom {
+                let base = service::custom_base_label(&model.base_family, &model.base_model);
+                profile.custom = true;
+                if !base.is_empty() {
+                    profile.custom_base = base;
+                }
                 continue;
             }
             let installed_id = profile.source_config.as_deref().and_then(|source| {
@@ -3053,6 +3231,13 @@ impl App {
                 Task::none()
             }
             Message::EditorDrafting(value) => {
+                // 第三方构建没有 MTP：界面之外的消息也拒绝 MTP/自动。
+                let value =
+                    if !self.mtp_available() && matches!(value, Drafting::Mtp | Drafting::Auto) {
+                        Drafting::DFlash
+                    } else {
+                        value
+                    };
                 self.selected_profile_mut().drafting = value;
                 self.touch();
                 self.start_draft_check()
@@ -4176,6 +4361,214 @@ fn download_stream(
     iced::futures::stream::poll_fn(move |cx| rx.poll_recv(cx))
 }
 
+/// 第三方模型：先由 App 下载 GGUF（断点续传），再交给上游登记成自有构建。
+fn third_party_download_stream(
+    cli: Cli,
+    options: RunOptions,
+    build: &'static crate::third_party::Build,
+    models_root: PathBuf,
+    tokenizer: PathBuf,
+    steps: [String; 4],
+    proxy: Option<String>,
+    control: Arc<DownloadControl>,
+) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
+    tokio::spawn(async move {
+        let dir = models_root.join(crate::third_party::FOLDER);
+        let stop = |tx: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>, message: String| {
+            let _ = tx.send(DownloadEvent::Finished { ok: false, message });
+        };
+        if let Err(error) = tokio::fs::create_dir_all(&dir).await {
+            stop(&tx, format!("无法创建模型目录 {}：{error}", dir.display()));
+            return;
+        }
+
+        let mut builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(30));
+        if let Some(proxy) = proxy.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+            match reqwest::Proxy::all(proxy) {
+                Ok(value) => builder = builder.proxy(value),
+                Err(error) => {
+                    stop(&tx, format!("下载代理不可用（{proxy}）：{error}"));
+                    return;
+                }
+            }
+        }
+        let client = match builder.build() {
+            Ok(client) => client,
+            Err(error) => {
+                stop(&tx, format!("无法创建下载连接：{error}"));
+                return;
+            }
+        };
+
+        let _ = tx.send(DownloadEvent::Step(steps[0].clone()));
+        if let Err(error) =
+            download_third_party_file(&client, build.main, &dir, &tx, &control).await
+        {
+            stop(&tx, error);
+            return;
+        }
+
+        let _ = tx.send(DownloadEvent::Step(steps[1].clone()));
+        if let Err(error) =
+            download_third_party_file(&client, crate::third_party::MMPROJ, &dir, &tx, &control)
+                .await
+        {
+            stop(&tx, error);
+            return;
+        }
+
+        let _ = tx.send(DownloadEvent::Step(steps[2].clone()));
+        if let Err(error) = copy_tokenizer(&tokenizer, &dir.join("tokenizer")).await {
+            stop(&tx, error);
+            return;
+        }
+
+        let _ = tx.send(DownloadEvent::Step(steps[3].clone()));
+        let (ok, message) = run_installer_jsonl(
+            cli.install_custom(build, &dir, &options),
+            &tx,
+            &control,
+            None,
+        )
+        .await;
+        let _ = tx.send(DownloadEvent::Finished { ok, message });
+    });
+    iced::futures::stream::poll_fn(move |cx| rx.poll_recv(cx))
+}
+
+/// 下载一个文件：已有完整文件就跳过，半截文件按 Range 续传；失败时保留半截留给下一次。
+async fn download_third_party_file(
+    client: &reqwest::Client,
+    file: crate::third_party::RemoteFile,
+    dir: &Path,
+    tx: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
+    control: &Arc<DownloadControl>,
+) -> Result<(), String> {
+    use iced::futures::StreamExt;
+    use tokio::io::AsyncWriteExt;
+
+    let dest = dir.join(file.name);
+    let mut have = tokio::fs::metadata(&dest)
+        .await
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    if have == file.bytes {
+        return Ok(());
+    }
+    if have > file.bytes {
+        let _ = tokio::fs::remove_file(&dest).await;
+        have = 0;
+    }
+
+    let mut last = String::new();
+    for url in crate::third_party::urls(&file) {
+        if control.is_cancelled() {
+            return Err("已停止".to_owned());
+        }
+        let mut request = client.get(&url);
+        if have > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={have}-"));
+        }
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(error) => {
+                last = format!("{url}：{error}");
+                continue;
+            }
+        };
+        let status = response.status();
+        if !status.is_success() {
+            last = format!("{url}：HTTP {status}");
+            continue;
+        }
+        if have > 0 && status != reqwest::StatusCode::PARTIAL_CONTENT {
+            have = 0;
+        }
+        let mut out = if have > 0 {
+            tokio::fs::OpenOptions::new().append(true).open(&dest).await
+        } else {
+            tokio::fs::File::create(&dest).await
+        }
+        .map_err(|error| format!("无法写入 {}：{error}", dest.display()))?;
+
+        let mut stream = Box::pin(response.bytes_stream());
+        let mut done = have;
+        let mut emitted = Instant::now() - Duration::from_secs(5);
+        let mut broken: Option<String> = None;
+        while let Some(chunk) = stream.next().await {
+            if control.is_cancelled() {
+                return Err("已停止".to_owned());
+            }
+            match chunk {
+                Ok(bytes) => {
+                    out.write_all(&bytes)
+                        .await
+                        .map_err(|error| format!("写入 {} 失败：{error}", dest.display()))?;
+                    done += bytes.len() as u64;
+                    if emitted.elapsed() >= Duration::from_millis(250) {
+                        let _ = tx.send(DownloadEvent::Progress {
+                            label: String::new(),
+                            done,
+                            total: file.bytes,
+                        });
+                        emitted = Instant::now();
+                    }
+                }
+                Err(error) => {
+                    broken = Some(format!("{url}：{error}"));
+                    break;
+                }
+            }
+        }
+        let _ = out.flush().await;
+        drop(out);
+        if done == file.bytes {
+            let _ = tx.send(DownloadEvent::Progress {
+                label: String::new(),
+                done,
+                total: file.bytes,
+            });
+            return Ok(());
+        }
+        have = done;
+        last = broken.unwrap_or_else(|| format!("{url}：只收到 {done} / {} 字节", file.bytes));
+    }
+    Err(if last.is_empty() {
+        "没有可用的下载源".to_owned()
+    } else {
+        last
+    })
+}
+
+/// 上游安装器要求模型目录旁有 HF tokenizer；从已安装的 Qwen4 模型复制一份。
+async fn copy_tokenizer(source: &Path, dest: &Path) -> Result<(), String> {
+    if dest.join("tokenizer.json").is_file() {
+        return Ok(());
+    }
+    tokio::fs::create_dir_all(dest)
+        .await
+        .map_err(|error| format!("无法创建 {}：{error}", dest.display()))?;
+    for name in [
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "chat_template.jinja",
+        "generation_config.json",
+    ] {
+        let from = source.join(name);
+        if from.is_file() {
+            tokio::fs::copy(&from, dest.join(name))
+                .await
+                .map_err(|error| format!("复制 {name} 失败：{error}"))?;
+        }
+    }
+    if dest.join("tokenizer.json").is_file() {
+        Ok(())
+    } else {
+        Err("tokenizer 复制失败：缺少 tokenizer.json".to_owned())
+    }
+}
+
 /// 只补预测草稿的下载流：用运行配置定位数据目录；没有配置时退回家族/模型名。
 fn draft_download_stream(
     cli: Cli,
@@ -4691,6 +5084,10 @@ mod tests {
             vision_gpu: true,
             model_id: "qwen4-35b-a3b-ud-q4_k_xl".to_owned(),
             engine_component: "strata-q4-lite".to_owned(),
+            custom: false,
+            base_family: String::new(),
+            base_model: String::new(),
+            custom_bytes: None,
         };
 
         refresh_discovered_metadata(&mut profile, &model);

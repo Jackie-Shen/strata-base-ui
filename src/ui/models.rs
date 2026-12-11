@@ -186,6 +186,9 @@ fn profile_item<'a>(app: &App, index: usize, profile: &'a Profile) -> Element<'a
         badge(lang.label_ready(), Tone::Neutral)
     };
     let mut badges = row![status].spacing(5);
+    if profile.custom {
+        badges = badges.push(badge(lang.label_custom(), Tone::Accent));
+    }
     if app.settings.default_profile_id == Some(profile.id) {
         badges = badges.push(badge(lang.default_profile(), Tone::Neutral));
     }
@@ -323,30 +326,32 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
     .spacing(6)
     .align_y(Alignment::Center);
 
+    let mut title = row![
+        theme::h3(lang.profile_editor()),
+        badge(
+            if profile.dirty {
+                lang.label_dirty()
+            } else {
+                lang.label_saved()
+            },
+            if profile.dirty {
+                Tone::Warning
+            } else {
+                Tone::Neutral
+            },
+        ),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if profile.custom {
+        title = title.push(badge(lang.label_custom(), Tone::Accent));
+    }
+    title = title.width(Length::Fill);
+
     let header = column![
-        row![
-            row![
-                theme::h3(lang.profile_editor()),
-                badge(
-                    if profile.dirty {
-                        lang.label_dirty()
-                    } else {
-                        lang.label_saved()
-                    },
-                    if profile.dirty {
-                        Tone::Warning
-                    } else {
-                        Tone::Neutral
-                    },
-                ),
-            ]
+        row![title, editor_actions]
             .spacing(8)
-            .align_y(Alignment::Center)
-            .width(Length::Fill),
-            editor_actions,
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
+            .align_y(Alignment::Center),
         components::field(
             lang.profile_name(),
             text_input(lang.profile_name(), &profile.name)
@@ -411,6 +416,8 @@ impl ModelOptions {
             let mut choice = ModelChoice::new(family.family.clone(), family.title.clone());
             if family.sizes.iter().any(|size| size.installed) {
                 choice = choice.with_note(downloaded);
+            } else if family.sizes.iter().any(|size| size.third_party.is_some()) {
+                choice = choice.with_note(lang.label_third_party());
             }
             options.models.push(choice);
 
@@ -420,6 +427,8 @@ impl ModelOptions {
                     let mut quant = ModelChoice::new(size.id.clone(), size.label.clone());
                     if size.installed {
                         quant = quant.with_note(downloaded);
+                    } else if size.third_party.is_some() {
+                        quant = quant.with_note(lang.label_third_party());
                     }
                     quants.push(quant);
                 }
@@ -437,12 +446,22 @@ impl ModelOptions {
         }
         for (model, label) in &installed {
             let quant = service::quant_for_name(&model.name);
+            let note = if model.custom {
+                lang.label_custom().to_owned()
+            } else {
+                downloaded.to_owned()
+            };
+            let mark = |choice: ModelChoice| {
+                if model.custom {
+                    choice.with_custom()
+                } else {
+                    choice
+                }
+            };
             if !catalog_titles.contains(label.as_str()) {
-                options
-                    .quants
-                    .entry(label.clone())
-                    .or_default()
-                    .push(ModelChoice::new(model.id.clone(), quant.clone()).with_note(downloaded));
+                options.quants.entry(label.clone()).or_default().push(mark(
+                    ModelChoice::new(model.id.clone(), quant.clone()).with_note(note.clone()),
+                ));
             }
             if !ids.contains(&model.id.to_ascii_lowercase()) {
                 let label = if catalog.is_empty() && counts[label.as_str()] > 1 {
@@ -450,14 +469,19 @@ impl ModelOptions {
                 } else {
                     label.clone()
                 };
-                options
-                    .models
-                    .push(ModelChoice::new(model.id.clone(), label).with_note(downloaded));
+                options.models.push(mark(
+                    ModelChoice::new(model.id.clone(), label).with_note(note),
+                ));
             }
         }
 
         for choices in std::iter::once(&mut options.models).chain(options.quants.values_mut()) {
-            choices.sort_by(|a, b| a.label.cmp(&b.label).then_with(|| a.id.cmp(&b.id)));
+            choices.sort_by(|a, b| {
+                a.custom
+                    .cmp(&b.custom)
+                    .then_with(|| a.label.cmp(&b.label))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
             choices.dedup();
         }
         options
@@ -591,6 +615,32 @@ fn model_section(app: &App) -> Element<'_, Message> {
         );
     }
 
+    // 自有构建：说明它按哪个官方家族/规格运行，避免被误认为官方可下载型号。
+    if profile.custom {
+        let base = if profile.custom_base.trim().is_empty() {
+            lang.label_custom().to_owned()
+        } else {
+            profile.custom_base.clone()
+        };
+        content = content.push(
+            text(lang.custom_model_hint().replace("{base}", &base))
+                .size(11.0)
+                .color(theme::ACCENT)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        );
+    } else if let Some(size) = app.selected_catalog_size()
+        && size.third_party.is_some()
+        && !size.installed
+    {
+        let base = service::custom_base_label(&size.family, &size.model);
+        content = content.push(
+            text(lang.third_party_hint().replace("{base}", &base))
+                .size(11.0)
+                .color(theme::ACCENT)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        );
+    }
+
     let catalog_size = app.selected_catalog_size();
     let images_supported = catalog_size.map(|size| size.images).unwrap_or(true);
     // Hy4-Flash、Inkling-2-Mini、Ling-3.2-Air 的图片编码是随模型下发的 `.strata`
@@ -700,13 +750,18 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
     let drafting = components::field(
         lang.drafting(),
         pick_list(
-            vec![
-                lang.drafting_auto(),
-                lang.drafting_mtp(),
-                lang.drafting_dflash(),
-                lang.drafting_off(),
-            ],
-            Some(drafting_label(&lang, profile.drafting)),
+            if app.mtp_available() {
+                vec![
+                    lang.drafting_auto(),
+                    lang.drafting_mtp(),
+                    lang.drafting_dflash(),
+                    lang.drafting_off(),
+                ]
+            } else {
+                // 第三方构建没有 MTP 层，只留 DFlash2 与关闭。
+                vec![lang.drafting_dflash(), lang.drafting_off()]
+            },
+            Some(drafting_label_for(app, &lang, profile.drafting)),
             move |value| {
                 Message::EditorDrafting(drafting_from_label(&Lang::new(app.locale), &value))
             },
@@ -724,6 +779,14 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
         row![alias, drafting].spacing(10),
     ]
     .spacing(8);
+    if !app.mtp_available() {
+        section = section.push(
+            text(lang.third_party_no_mtp())
+                .size(10.5)
+                .color(theme::SOFT)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        );
+    }
     if let Some(status) = draft_status(app) {
         section = section.push(status);
     }
@@ -757,7 +820,7 @@ fn draft_status<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     }
     let plan = app.selected_draft_plan()?;
     if plan.blocks_start() {
-        let draft = if plan.mtp_needed || plan.drafter == "mtp" {
+        let draft = if app.mtp_available() && (plan.mtp_needed || plan.drafter == "mtp") {
             lang.drafting_mtp()
         } else {
             lang.drafting_dflash()
@@ -965,6 +1028,17 @@ fn drafting_label(lang: &Lang, drafting: Drafting) -> &'static str {
         Drafting::DFlash => lang.drafting_dflash(),
         Drafting::Off => lang.drafting_off(),
     }
+}
+
+/// 下拉的显示值：第三方构建没有 MTP，旧配置里的 MTP/自动一律显示为 DFlash2。
+fn drafting_label_for(app: &App, lang: &Lang, drafting: Drafting) -> &'static str {
+    if !app.mtp_available() {
+        return match drafting {
+            Drafting::Off => lang.drafting_off(),
+            _ => lang.drafting_dflash(),
+        };
+    }
+    drafting_label(lang, drafting)
 }
 
 fn drafting_from_label(lang: &Lang, label: &str) -> Drafting {
