@@ -330,6 +330,8 @@ pub struct App {
     active_profile: Option<Profile>,
     pub uptime_secs: u64,
     pub profiles: Vec<Profile>,
+    /// 最近一次落盘的配置快照；用于丢弃未保存草稿，避免草稿覆盖已保存值。
+    saved_profiles: Vec<Profile>,
     pub selected: usize,
     pub metrics: Metrics,
     pub chart_revision: u64,
@@ -429,6 +431,22 @@ fn refresh_discovered_metadata(profile: &mut Profile, model: &DiscoveredModel) {
     };
 }
 
+/// 生成要落盘的配置列表：未保存草稿用上次落盘快照代替，从未保存过的新配置不写入。
+/// 这样退出、刷新模型或保存其他配置时，不会把编辑中的草稿偷偷变成已保存配置。
+fn profiles_for_disk(profiles: &[Profile], saved: &[Profile]) -> Vec<Profile> {
+    let mut out = Vec::with_capacity(profiles.len());
+    for profile in profiles {
+        if !profile.dirty {
+            out.push(profile.clone());
+        } else if let Some(snapshot) = saved.iter().find(|saved| saved.id == profile.id) {
+            let mut snapshot = snapshot.clone();
+            snapshot.dirty = false;
+            out.push(snapshot);
+        }
+    }
+    out
+}
+
 /// 把一个已安装模型的元数据写入配置（不处理 CLI profile 名的唯一性）。
 fn apply_discovered(profile: &mut Profile, model: &DiscoveredModel) {
     profile.model = service::model_display_name(&model.name);
@@ -518,6 +536,10 @@ impl App {
 
         let tray_active = tray::start();
         let selected = 0;
+        let mut saved_profiles = profiles.clone();
+        for profile in &mut saved_profiles {
+            profile.dirty = false;
+        }
 
         let window_visible = !(tray_active && std::env::args().any(|arg| arg == "--tray"));
         let mut app = Self {
@@ -530,6 +552,7 @@ impl App {
             active_profile: None,
             uptime_secs: 0,
             profiles,
+            saved_profiles,
             selected,
             metrics: Metrics::blank(),
             chart_revision: 0,
@@ -1588,11 +1611,42 @@ impl App {
         self.settings.locale = self.locale;
         storage::save_settings(&self.settings);
         if self.state_dirty {
-            storage::save_profiles(&mut self.profiles);
+            self.persist_profiles();
             self.refresh_engine_usage();
             self.state_dirty = false;
         }
         self.settings_dirty = false;
+    }
+
+    /// 只把非草稿配置写盘；编辑中的草稿保留在内存，但绝不覆盖已保存值。
+    fn persist_profiles(&mut self) {
+        let mut disk = profiles_for_disk(&self.profiles, &self.saved_profiles);
+        storage::save_profiles(&mut disk);
+        let persisted: HashSet<u64> = disk.iter().map(|profile| profile.id).collect();
+        for profile in &mut self.profiles {
+            if !profile.dirty && persisted.contains(&profile.id) {
+                profile.key_dirty = false;
+            }
+        }
+        self.saved_profiles = disk;
+    }
+
+    /// 丢弃未保存草稿，恢复到最近一次落盘的配置。
+    fn discard_dirty_drafts(&mut self) -> bool {
+        if !self.profiles.iter().any(|profile| profile.dirty) {
+            return false;
+        }
+        let selected_id = self.profiles.get(self.selected).map(|profile| profile.id);
+        self.profiles = self.saved_profiles.clone();
+        if self.profiles.is_empty() {
+            self.profiles.push(service::blank_profile(1));
+        }
+        self.selected = selected_id
+            .and_then(|id| self.profiles.iter().position(|profile| profile.id == id))
+            .unwrap_or(0)
+            .min(self.profiles.len() - 1);
+        self.state_dirty = false;
+        true
     }
 
     fn run_options(&self) -> RunOptions {
@@ -2347,6 +2401,9 @@ impl App {
                 if page == self.page {
                     return Task::none();
                 }
+                if self.page == Page::Models && self.discard_dirty_drafts() {
+                    self.toast(self.lang().toast_draft_discarded());
+                }
                 self.page = page;
                 if page == Page::Overview {
                     self.poll_telemetry(true)
@@ -2957,8 +3014,20 @@ impl App {
             }
 
             Message::SelectProfile(index) => {
-                if index < self.profiles.len() {
-                    self.selected = index;
+                if index < self.profiles.len() && index != self.selected {
+                    let target_id = self.profiles[index].id;
+                    let current_dirty = self
+                        .profiles
+                        .get(self.selected)
+                        .is_some_and(|profile| profile.dirty);
+                    if current_dirty && self.discard_dirty_drafts() {
+                        self.toast(self.lang().toast_draft_discarded());
+                    }
+                    self.selected = self
+                        .profiles
+                        .iter()
+                        .position(|profile| profile.id == target_id)
+                        .unwrap_or(0);
                 }
                 self.start_draft_check()
             }
@@ -5097,6 +5166,32 @@ mod tests {
         assert!(!profile.vision_gpu);
         assert_eq!(profile.quant, "UD-Q4_K_XL");
         assert_eq!(profile.engine_component, "strata-q4-lite");
+    }
+
+    #[test]
+    fn disk_write_keeps_saved_value_for_unsaved_draft() {
+        let mut saved = service::blank_profile(1);
+        saved.context = 512;
+
+        let mut draft = saved.clone();
+        draft.context = 128;
+        draft.dirty = true;
+
+        let mut fresh = service::blank_profile(2);
+        fresh.context = 64;
+
+        let mut unsaved_new = service::blank_profile(3);
+        unsaved_new.dirty = true;
+
+        let disk = profiles_for_disk(&[draft, fresh.clone(), unsaved_new], &[saved]);
+
+        // 编辑中的草稿写盘时回退到上次保存值；从未保存的新配置不进 profiles.json。
+        assert_eq!(disk.len(), 2);
+        assert_eq!(disk[0].id, 1);
+        assert_eq!(disk[0].context, 512);
+        assert!(!disk[0].dirty);
+        assert_eq!(disk[1].id, 2);
+        assert_eq!(disk[1].context, 64);
     }
 
     #[test]

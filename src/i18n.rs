@@ -379,6 +379,7 @@ strings! {
     toast_tray_low_integrity: "程序位于低完整性目录，系统托盘不可用；请移到普通目录后重启" / "The app runs from a low-integrity folder, so the tray is unavailable; move it to a normal folder and restart",
     toast_quitting: "正在停止服务并退出…" / "Stopping the service and quitting…",
     toast_saved: "配置已保存" / "Profile saved",
+    toast_draft_discarded: "未保存的修改已丢弃" / "Unsaved changes discarded",
     toast_started: "已提交启动请求" / "Start requested",
     toast_stopped: "服务已停止" / "Service stopped",
     toast_created: "已新建配置" / "Profile created",
