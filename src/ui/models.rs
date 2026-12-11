@@ -747,20 +747,23 @@ fn runtime_section(app: &App) -> Element<'_, Message> {
             .style(theme::input),
     );
 
+    let mut drafting_choices = Vec::new();
+    // Auto 可能选中任意一种；只有两种都可用时才提供，避免选到已在 config/drafters.json 关闭的方式。
+    if app.mtp_available() && app.dflash_available() {
+        drafting_choices.push(lang.drafting_auto());
+    }
+    if app.mtp_available() {
+        drafting_choices.push(lang.drafting_mtp());
+    }
+    if app.dflash_available() {
+        drafting_choices.push(lang.drafting_dflash());
+    }
+    drafting_choices.push(lang.drafting_off());
+
     let drafting = components::field(
         lang.drafting(),
         pick_list(
-            if app.mtp_available() {
-                vec![
-                    lang.drafting_auto(),
-                    lang.drafting_mtp(),
-                    lang.drafting_dflash(),
-                    lang.drafting_off(),
-                ]
-            } else {
-                // 第三方构建没有 MTP 层，只留 DFlash2 与关闭。
-                vec![lang.drafting_dflash(), lang.drafting_off()]
-            },
+            drafting_choices,
             Some(drafting_label_for(app, &lang, profile.drafting)),
             move |value| {
                 Message::EditorDrafting(drafting_from_label(&Lang::new(app.locale), &value))
@@ -1030,15 +1033,39 @@ fn drafting_label(lang: &Lang, drafting: Drafting) -> &'static str {
     }
 }
 
-/// 下拉的显示值：第三方构建没有 MTP，旧配置里的 MTP/自动一律显示为 DFlash2。
+/// 下拉的显示值：config/drafters.json 关掉某种草稿方式时，旧配置回退到仍可用的方式。
 fn drafting_label_for(app: &App, lang: &Lang, drafting: Drafting) -> &'static str {
-    if !app.mtp_available() {
-        return match drafting {
-            Drafting::Off => lang.drafting_off(),
-            _ => lang.drafting_dflash(),
-        };
+    match drafting {
+        Drafting::Mtp if !app.mtp_available() => {
+            if app.dflash_available() {
+                lang.drafting_dflash()
+            } else {
+                lang.drafting_off()
+            }
+        }
+        Drafting::DFlash if !app.dflash_available() => {
+            if app.mtp_available() {
+                lang.drafting_mtp()
+            } else {
+                lang.drafting_off()
+            }
+        }
+        Drafting::Auto if !app.mtp_available() => {
+            if app.dflash_available() {
+                lang.drafting_dflash()
+            } else {
+                lang.drafting_off()
+            }
+        }
+        Drafting::Auto if !app.dflash_available() => {
+            if app.mtp_available() {
+                lang.drafting_mtp()
+            } else {
+                lang.drafting_off()
+            }
+        }
+        other => drafting_label(lang, other),
     }
-    drafting_label(lang, drafting)
 }
 
 fn drafting_from_label(lang: &Lang, label: &str) -> Drafting {

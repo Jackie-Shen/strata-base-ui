@@ -225,7 +225,7 @@ strings! {
     drafting_mtp: "MTP" / "MTP",
     drafting_dflash: "DFlash2" / "DFlash2",
     drafting_off: "关闭" / "Off",
-    third_party_no_mtp: "该模型的单文件 GGUF 不含 MTP 层，预测草稿只支持 DFlash2，MTP 不可选。" / "This model's single-file GGUF has no MTP layer, so only DFlash2 is available; MTP cannot be selected.",
+    third_party_no_mtp: "第三方模型的 MTP 已在 config/drafters.json 的 mtp.enabled 中关闭，因此 MTP 不可选。" / "MTP is disabled for third-party models by mtp.enabled in config/drafters.json, so it cannot be selected.",
     draft_checking: "正在检查预测草稿…" / "Checking the drafter…",
     draft_download_needed: "所选 {draft} 草稿尚未下载：点击「下载」获取草稿后才能启动。" / "The selected {draft} drafter is not downloaded yet. Click Download and finish it before starting.",
     draft_ready: "预测草稿已就绪。" / "The drafter is ready.",

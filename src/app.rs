@@ -867,7 +867,7 @@ impl App {
         if need_profile_id {
             profile.cli_profile = unique;
         }
-        Self::normalize_third_party_drafting(profile);
+        Self::normalize_drafting(profile);
     }
 
     /// 当前配置在模型目录中对应的量化；用于判断「启动」还是「下载」。
@@ -883,26 +883,51 @@ impl App {
         })
     }
 
-    /// 第三方仓库构建的单文件 GGUF 没有 MTP 层（`blk.40`），界面不提供该选项。
+    /// 官方模型都支持 MTP；第三方仓库按 `config/drafters.json` 的 `mtp.enabled` 决定。
     pub fn mtp_available(&self) -> bool {
         let profile = self.selected_profile();
         if crate::third_party::build(&profile.model_id).is_some() {
-            return false;
+            return crate::drafters::mtp_enabled();
         }
-        self.selected_catalog_size()
-            .map(|size| size.third_party.is_none())
-            .unwrap_or(true)
+        true
     }
 
-    /// 第三方构建只能选 DFlash2/关闭：把继承来的 MTP/自动改成 DFlash2。
-    fn normalize_third_party_drafting(profile: &mut Profile) -> bool {
-        if crate::third_party::build(&profile.model_id).is_some()
-            && matches!(profile.drafting, Drafting::Mtp | Drafting::Auto)
-        {
-            profile.drafting = Drafting::DFlash;
-            return true;
+    /// 官方模型都支持 DFlash2；第三方仓库按 `config/drafters.json` 的 `dflash2.enabled` 决定。
+    pub fn dflash_available(&self) -> bool {
+        let profile = self.selected_profile();
+        if crate::third_party::build(&profile.model_id).is_some() {
+            return crate::drafters::dflash2_enabled();
         }
-        false
+        true
+    }
+
+    /// 关闭了某种草稿方式时，把历史配置里已不可用的选择回退到仍可用的方式。
+    fn normalize_drafting(profile: &mut Profile) -> bool {
+        let third_party = crate::third_party::build(&profile.model_id).is_some();
+        let mtp = !third_party || crate::drafters::mtp_enabled();
+        let dflash = !third_party || crate::drafters::dflash2_enabled();
+        let next = match profile.drafting {
+            Drafting::Mtp if !mtp => Some(if dflash {
+                Drafting::DFlash
+            } else {
+                Drafting::Off
+            }),
+            Drafting::DFlash if !dflash => Some(if mtp { Drafting::Mtp } else { Drafting::Off }),
+            Drafting::Auto if !mtp => Some(if dflash {
+                Drafting::DFlash
+            } else {
+                Drafting::Off
+            }),
+            Drafting::Auto if !dflash => Some(Drafting::Mtp),
+            _ => None,
+        };
+        match next {
+            Some(value) => {
+                profile.drafting = value;
+                true
+            }
+            None => false,
+        }
     }
 
     /// 草稿检查的结果只有在配置/选择/运行配置都没变时才可信。
@@ -1367,7 +1392,6 @@ impl App {
 
     /// 选中目录里的一个量化：已安装则绑定其运行配置，未安装则保留为草稿（不可启动）。
     fn select_catalog_size(&mut self, family: &CatalogFamily, size: &CatalogSize) {
-        let third_party = size.third_party.is_some();
         let installed = self
             .available_models
             .iter()
@@ -1395,10 +1419,8 @@ impl App {
                 profile.images = false;
             }
         }
-        if third_party {
-            let profile = self.selected_profile_mut();
-            Self::normalize_third_party_drafting(profile);
-        }
+        let profile = self.selected_profile_mut();
+        Self::normalize_drafting(profile);
     }
 
     pub fn client_base_url(&self) -> Option<String> {
@@ -1682,8 +1704,7 @@ impl App {
             if profile.dirty {
                 continue;
             }
-            // 第三方构建没有 MTP 层：历史配置里继承的 MTP/自动改成 DFlash2。
-            if Self::normalize_third_party_drafting(profile) {
+            if Self::normalize_drafting(profile) {
                 self.state_dirty = true;
             }
             // 自有构建不在官方目录里：不要用目录的标题/量化回写它的名字，只记录「自有」状态。
@@ -3257,13 +3278,40 @@ impl App {
                 Task::none()
             }
             Message::EditorDrafting(value) => {
-                // 第三方构建没有 MTP：界面之外的消息也拒绝 MTP/自动。
-                let value =
-                    if !self.mtp_available() && matches!(value, Drafting::Mtp | Drafting::Auto) {
-                        Drafting::DFlash
-                    } else {
-                        value
-                    };
+                // 界面之外的消息也按 config/drafters.json 的开关回退到仍可用的草稿方式。
+                let mtp = self.mtp_available();
+                let dflash = self.dflash_available();
+                let value = match value {
+                    Drafting::Mtp if !mtp => {
+                        if dflash {
+                            Drafting::DFlash
+                        } else {
+                            Drafting::Off
+                        }
+                    }
+                    Drafting::DFlash if !dflash => {
+                        if mtp {
+                            Drafting::Mtp
+                        } else {
+                            Drafting::Off
+                        }
+                    }
+                    Drafting::Auto if !mtp => {
+                        if dflash {
+                            Drafting::DFlash
+                        } else {
+                            Drafting::Off
+                        }
+                    }
+                    Drafting::Auto if !dflash => {
+                        if mtp {
+                            Drafting::Mtp
+                        } else {
+                            Drafting::Off
+                        }
+                    }
+                    other => other,
+                };
                 self.selected_profile_mut().drafting = value;
                 self.touch();
                 self.start_draft_check()
@@ -4362,8 +4410,18 @@ fn download_stream(
         // 用户点了停止：不再继续下载预测草稿，也不再改写弹窗状态。
         if ok && !control.is_cancelled() && drafting != Drafting::Off {
             let _ = tx.send(DownloadEvent::Step(draft_stage));
+            // 草稿下载来源可在 config/drafters.json 里单独指定。
+            let mut draft_options = options.clone();
+            if let Some(source) = crate::drafters::source_for(drafting.cli_mode()) {
+                draft_options.download_source = Some(source.to_owned());
+            }
             let (draft_ok, draft_message) = run_installer_jsonl(
-                cli.drafting_fetch(&target.family, &target.model, drafting.cli_mode(), &options),
+                cli.drafting_fetch(
+                    &target.family,
+                    &target.model,
+                    drafting.cli_mode(),
+                    &draft_options,
+                ),
                 &tx,
                 &control,
                 parts_dir,
@@ -4445,8 +4503,13 @@ fn third_party_download_stream(
 
         // tokenizer 交给安装器：先用本机 HF tokenizer，没有就从官方源按 SHA-256 下载。
         let _ = tx.send(DownloadEvent::Step(steps[2].clone()));
+        // MTP 在安装器里构建：它自己的来源优先于全局“模型下载来源”。
+        let mut install_options = options.clone();
+        if let Some(source) = crate::drafters::source_for("mtp") {
+            install_options.download_source = Some(source.to_owned());
+        }
         let (ok, message) = run_installer_jsonl(
-            cli.install_custom(build, &dir, &options),
+            cli.install_custom(build, &dir, &install_options),
             &tx,
             &control,
             None,
@@ -4575,6 +4638,10 @@ fn draft_download_stream(
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
     tokio::spawn(async move {
         let _ = tx.send(DownloadEvent::Step(stage));
+        let mut options = options;
+        if let Some(source) = crate::drafters::source_for(mode) {
+            options.download_source = Some(source.to_owned());
+        }
         let command = match config.filter(|path| std::path::Path::new(path).is_file()) {
             Some(path) => cli.drafting_fetch_config(&path, mode, &options),
             None => cli.drafting_fetch(&family, &model, mode, &options),

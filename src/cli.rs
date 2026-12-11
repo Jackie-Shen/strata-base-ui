@@ -749,8 +749,14 @@ impl Cli {
             format!("mmproj={mmproj}"),
             "--custom-label".to_owned(),
             build.install_label.to_owned(),
+            // 由 config/drafters.json 的 mtp.enabled 决定：开着就在安装时构建 MTP 运行时，界面才能选 MTP。
             "--mtp".to_owned(),
-            "off".to_owned(),
+            if crate::drafters::mtp_enabled() {
+                "on"
+            } else {
+                "off"
+            }
+            .to_owned(),
         ]);
         command
     }

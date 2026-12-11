@@ -149,6 +149,28 @@ New-Item -ItemType Directory -Force -Path (Join-Path $stage 'config') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'cli\models') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $stage 'components\control') | Out-Null
 
+# 草稿层开关与来源：用户可直接编辑 config\drafters.json（应用首次启动也会生成同样的默认值）。
+$draftersJson = @'
+{
+  "mtp": {
+    "enabled": true,
+    "source": "auto",
+    "repo": "Qwen/Qwen4-35B-A3B"
+  },
+  "dflash2": {
+    "enabled": true,
+    "source": "auto",
+    "repo": "RadixArk/Qwen4-35B-A3B-Dflash2"
+  }
+}
+'@
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText(
+    (Join-Path $stage 'config\drafters.json'),
+    $draftersJson,
+    $utf8
+)
+
 Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'strata-base-ui.exe')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $stage 'LICENSE')
 

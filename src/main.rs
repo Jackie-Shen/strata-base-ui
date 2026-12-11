@@ -4,6 +4,7 @@
 
 mod app;
 mod cli;
+mod drafters;
 mod fonts;
 mod gateway;
 mod hardware;
