@@ -1251,10 +1251,20 @@ impl App {
             .as_ref()
             .map(|size| size.model.clone())
             .unwrap_or_default();
+        // Auto 由引擎决定用 MTP 还是 DFlash2：按草稿检查的结论选来源，避免家族单独配置的
+        // source 在 Auto 下被忽略。检查结果还没到时沿用全局默认。
+        let source_mode = match profile.drafting {
+            Drafting::Auto => match self.selected_draft_plan().map(|plan| plan.drafter.as_str()) {
+                Some("mtp") => "mtp",
+                Some("dflash2") => "dflash2",
+                _ => mode,
+            },
+            _ => mode,
+        };
         // 第三方家族可以单独指定草稿来源；官方模型沿用全局 drafters.json。
         let drafter_source = crate::third_party::build(&profile.model_id)
-            .map(|(third_party, _)| third_party.drafter_source(mode))
-            .unwrap_or_else(|| crate::drafters::source_for(mode).map(str::to_owned));
+            .map(|(third_party, _)| third_party.drafter_source(source_mode))
+            .unwrap_or_else(|| crate::drafters::source_for(source_mode).map(str::to_owned));
         Task::run(
             draft_download_stream(
                 cli,
