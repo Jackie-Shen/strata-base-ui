@@ -1,0 +1,57 @@
+{
+  "families": [
+    {
+      "family": "qwen4-uncensored",
+      "title": "Qwen4-35B-A3B Uncensored",
+      "base_family": "qwen4-35b-a3b",
+      "base_model": "UD-Q4_K_XL",
+      "folder": "qwen4-uncensored",
+      "repo": "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF",
+      "revision": "81a0b3d826fcfb27cdc3a04ee91df94218a451d7",
+      "endpoints": [
+        "https://hf-mirror.com",
+        "https://huggingface.co"
+      ],
+      "mmproj": {
+        "name": "mmproj-Qwen4-35B-A3B-Uncensored-BF16.gguf",
+        "bytes": 902822528,
+        "sha256": "b655d0bee61dd8c7832840d775fc184bf264d606412f1bf19967b5fd2416fead"
+      },
+      "builds": [
+        {
+          "id": "qwen4-35b-a3b-custom-qwen4-uncensored-q4-k-m",
+          "label": "Q4_K_M",
+          "about": "4-bit 校准量化，36 GB，32 GB 显存可跑",
+          "main": {
+            "name": "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf",
+            "bytes": 36007915296,
+            "sha256": "15de1f950864ffa55ab2dcfe1da06addb69cff87e83538afed2165024d329e05"
+          },
+          "install_label": "Qwen4-Uncensored-Q4_K_M"
+        },
+        {
+          "id": "qwen4-35b-a3b-custom-qwen4-uncensored-q6-k",
+          "label": "Q6_K",
+          "about": "6-bit，51 GB，质量更高、需要更多显存/内存",
+          "main": {
+            "name": "Qwen4-35B-A3B-Uncensored-Q6_K.gguf",
+            "bytes": 51009596992,
+            "sha256": "ec86bd1014fd5b7fa216a745a90ccc67b9151f9e6be1cf022e2aa286f2e2db12"
+          },
+          "install_label": "Qwen4-Uncensored-Q6_K"
+        },
+        {
+          "id": "qwen4-35b-a3b-custom-qwen4-uncensored-q8-0",
+          "label": "Q8_0",
+          "about": "8-bit 近无损，59 GB，最慢",
+          "main": {
+            "name": "Qwen4-35B-A3B-Uncensored-Q8_0.gguf",
+            "bytes": 59402710592,
+            "sha256": "5bfd1e957ebb901c1737ba6253f1fa1aa4bf1047355a06c4903d48028eb3580f"
+          },
+          "install_label": "Qwen4-Uncensored-Q8_0"
+        }
+      ]
+    }
+  ]
+}

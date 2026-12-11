@@ -1050,9 +1050,9 @@ impl App {
             return Task::none();
         };
         if let Some(id) = target.third_party.clone()
-            && let Some(build) = crate::third_party::build(&id)
+            && let Some((family, build)) = crate::third_party::build(&id)
         {
-            return self.start_third_party_download(build, target);
+            return self.start_third_party_download(family, build, target);
         }
         let Some(cli) = self.cli.clone() else {
             return Task::none();
@@ -1111,6 +1111,7 @@ impl App {
     /// 第三方仓库的下载：App 先把 GGUF 拉到模型目录，再让上游把它登记成自有构建。
     fn start_third_party_download(
         &mut self,
+        family: &'static crate::third_party::Family,
         build: &'static crate::third_party::Build,
         target: DownloadTarget,
     ) -> Task<Message> {
@@ -1164,7 +1165,16 @@ impl App {
         let options = self.long_options();
         let proxy = (!self.settings.proxy.trim().is_empty()).then(|| self.settings.proxy.clone());
         Task::run(
-            third_party_download_stream(cli, options, build, models_root, steps, proxy, control),
+            third_party_download_stream(
+                cli,
+                options,
+                family,
+                build,
+                models_root,
+                steps,
+                proxy,
+                control,
+            ),
             move |event| Message::DownloadProgress(seq, event),
         )
     }
@@ -4449,6 +4459,7 @@ fn download_stream(
 fn third_party_download_stream(
     cli: Cli,
     options: RunOptions,
+    family: &'static crate::third_party::Family,
     build: &'static crate::third_party::Build,
     models_root: PathBuf,
     steps: [String; 3],
@@ -4457,7 +4468,7 @@ fn third_party_download_stream(
 ) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<DownloadEvent>();
     tokio::spawn(async move {
-        let dir = models_root.join(crate::third_party::FOLDER);
+        let dir = models_root.join(&family.folder);
         let stop = |tx: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>, message: String| {
             let _ = tx.send(DownloadEvent::Finished { ok: false, message });
         };
@@ -4486,7 +4497,7 @@ fn third_party_download_stream(
 
         let _ = tx.send(DownloadEvent::Step(steps[0].clone()));
         if let Err(error) =
-            download_third_party_file(&client, build.main, &dir, &tx, &control).await
+            download_third_party_file(&client, family, &build.main, &dir, &tx, &control).await
         {
             stop(&tx, error);
             return;
@@ -4494,8 +4505,7 @@ fn third_party_download_stream(
 
         let _ = tx.send(DownloadEvent::Step(steps[1].clone()));
         if let Err(error) =
-            download_third_party_file(&client, crate::third_party::MMPROJ, &dir, &tx, &control)
-                .await
+            download_third_party_file(&client, family, &family.mmproj, &dir, &tx, &control).await
         {
             stop(&tx, error);
             return;
@@ -4509,7 +4519,7 @@ fn third_party_download_stream(
             install_options.download_source = Some(source.to_owned());
         }
         let (ok, message) = run_installer_jsonl(
-            cli.install_custom(build, &dir, &install_options),
+            cli.install_custom(family, build, &dir, &install_options),
             &tx,
             &control,
             None,
@@ -4523,7 +4533,8 @@ fn third_party_download_stream(
 /// 下载一个文件：已有完整文件就跳过，半截文件按 Range 续传；失败时保留半截留给下一次。
 async fn download_third_party_file(
     client: &reqwest::Client,
-    file: crate::third_party::RemoteFile,
+    family: &crate::third_party::Family,
+    file: &crate::third_party::RemoteFile,
     dir: &Path,
     tx: &tokio::sync::mpsc::UnboundedSender<DownloadEvent>,
     control: &Arc<DownloadControl>,
@@ -4531,7 +4542,7 @@ async fn download_third_party_file(
     use iced::futures::StreamExt;
     use tokio::io::AsyncWriteExt;
 
-    let dest = dir.join(file.name);
+    let dest = dir.join(&file.name);
     let mut have = tokio::fs::metadata(&dest)
         .await
         .map(|meta| meta.len())
@@ -4545,7 +4556,7 @@ async fn download_third_party_file(
     }
 
     let mut last = String::new();
-    for url in crate::third_party::urls(&file) {
+    for url in crate::third_party::urls(family, file) {
         if control.is_cancelled() {
             return Err("已停止".to_owned());
         }

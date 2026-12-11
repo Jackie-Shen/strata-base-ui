@@ -155,12 +155,14 @@ $draftersJson = @'
   "mtp": {
     "enabled": true,
     "source": "auto",
-    "repo": "Qwen/Qwen4-35B-A3B"
+    "repo": "Qwen/Qwen4-35B-A3B",
+    "revision": "e45bb9529f2e6c3f4c2c91926a3e1619f296d"
   },
   "dflash2": {
     "enabled": true,
     "source": "auto",
-    "repo": "RadixArk/Qwen4-35B-A3B-Dflash2"
+    "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+    "revision": "e2d573467f835d61d460885e34eb2b0fdd52f187"
   }
 }
 '@
@@ -170,6 +172,9 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
     $draftersJson,
     $utf8
 )
+# 第三方模型清单：新增模型/量化只改 config\third_party.json（应用首次启动也会生成同样的默认值）。
+Copy-Item -LiteralPath (Join-Path $repoRoot 'assets\third_party.default.json') `
+    -Destination (Join-Path $stage 'config\third_party.json')
 
 Copy-Item -LiteralPath $exe -Destination (Join-Path $stage 'strata-base-ui.exe')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $stage 'LICENSE')

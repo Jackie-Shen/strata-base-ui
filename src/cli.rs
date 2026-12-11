@@ -722,21 +722,14 @@ impl Cli {
     /// `--gguf-dir/--custom-label` 通道登记；下载步骤不经过 `strata install`。
     pub fn install_custom(
         &self,
+        family: &crate::third_party::Family,
         build: &crate::third_party::Build,
         dir: &std::path::Path,
         options: &RunOptions,
     ) -> Command {
-        let mut command = self.install(
-            crate::third_party::BASE_FAMILY,
-            crate::third_party::BASE_MODEL,
-            true,
-            options,
-        );
-        let main = dir.join(build.main.name).to_string_lossy().to_string();
-        let mmproj = dir
-            .join(crate::third_party::MMPROJ.name)
-            .to_string_lossy()
-            .to_string();
+        let mut command = self.install(&family.base_family, &family.base_model, true, options);
+        let main = dir.join(&build.main.name).to_string_lossy().to_string();
+        let mmproj = dir.join(&family.mmproj.name).to_string_lossy().to_string();
         let dir_text = dir.to_string_lossy().to_string();
         command.args([
             "--gguf-dir".to_owned(),

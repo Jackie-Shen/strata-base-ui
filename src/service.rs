@@ -334,22 +334,25 @@ pub fn catalog_families(value: &Value) -> Vec<CatalogFamily> {
     out.extend(others);
     out.retain(|group| !group.sizes.is_empty());
     // 第三方仓库：追加在官方家族之后；下载后按自有构建登记（不进入上游安装器）。
-    out.push(CatalogFamily {
-        family: "qwen4-uncensored".to_owned(),
-        title: crate::third_party::FAMILY_TITLE.to_owned(),
-        sizes: crate::third_party::builds()
-            .iter()
-            .map(|build| CatalogSize {
-                id: build.id.to_owned(),
-                label: build.label.to_owned(),
-                installed: false,
-                family: crate::third_party::BASE_FAMILY.to_owned(),
-                model: crate::third_party::BASE_MODEL.to_owned(),
-                images: true,
-                third_party: Some(build.id.to_owned()),
-            })
-            .collect(),
-    });
+    out.extend(crate::third_party::families().iter().map(|family| {
+        CatalogFamily {
+            family: family.family.clone(),
+            title: family.title.clone(),
+            sizes: family
+                .builds
+                .iter()
+                .map(|build| CatalogSize {
+                    id: build.id.clone(),
+                    label: build.label.clone(),
+                    installed: false,
+                    family: family.base_family.clone(),
+                    model: family.base_model.clone(),
+                    images: true,
+                    third_party: Some(build.id.clone()),
+                })
+                .collect(),
+        }
+    }));
     out
 }
 
@@ -1243,13 +1246,17 @@ mod tests {
         assert!(families[0].sizes[0].images);
         assert!(!families[3].sizes[0].images);
         // 第三方仓库追加在官方家族之后，并带上自有构建的下载标记。
-        assert_eq!(families[4].title, crate::third_party::FAMILY_TITLE);
-        assert!(
-            families[4]
-                .sizes
-                .iter()
-                .all(|size| size.third_party.is_some())
-        );
+        let third_party = crate::third_party::families();
+        assert_eq!(families.len(), 4 + third_party.len());
+        for (index, family) in third_party.iter().enumerate() {
+            assert_eq!(families[4 + index].title, family.title);
+            assert!(
+                families[4 + index]
+                    .sizes
+                    .iter()
+                    .all(|size| size.third_party.is_some())
+            );
+        }
     }
 
     #[test]

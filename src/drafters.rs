@@ -1,8 +1,12 @@
 //! 预测草稿层（MTP / DFlash2）的开关与下载来源：`<程序目录>\config\drafters.json`。
 //!
 //! 草稿文件本身由 CLI 按固定仓库和 SHA-256 下载/构建；这里只决定界面是否提供该草稿方式，
-//! 以及下载时优先用全局模型来源（auto）、Hugging Face 还是 ModelScope。`repo` 仅作说明，
-//! 实际仓库由 CLI 固定，修改它不会改变下载地址。
+//! 以及下载时优先用全局模型来源（auto）、Hugging Face 还是 ModelScope。
+//!
+//! `repo` / `revision` 是实际使用的仓库与修订，集中放在这里便于查看；下载仍由 CLI 执行，
+//! 并按同一份修订校验每个文件/张量的 SHA-256。它们对同一架构的所有模型变体通用：
+//! 例如所有 Qwen4-35B-A3B（含 Uncensored）共用同一份 MTP 头和 DFlash2 drafter。
+//! 要换成另一个架构的草稿仓库，需要 CLI 本身支持自定义仓库，单改这里不会改变下载地址。
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -18,9 +22,12 @@ pub struct Drafter {
     /// auto（沿用“模型下载来源”）/ huggingface / modelscope
     #[serde(default = "auto")]
     pub source: String,
-    /// 仅供查看：CLI 实际固定的仓库。
+    /// 实际使用的仓库（CLI 按它下载，并按固定修订校验 SHA-256）。
     #[serde(default)]
     pub repo: String,
+    /// 实际使用的固定修订。
+    #[serde(default)]
+    pub revision: String,
 }
 
 impl Default for Drafter {
@@ -29,6 +36,7 @@ impl Default for Drafter {
             enabled: true,
             source: auto(),
             repo: String::new(),
+            revision: String::new(),
         }
     }
 }
@@ -45,10 +53,12 @@ impl Default for Config {
         Self {
             mtp: Drafter {
                 repo: "Qwen/Qwen4-35B-A3B".to_owned(),
+                revision: "e45bb9529f2e6c3f4c2c91926a3e1619f296d".to_owned(),
                 ..Drafter::default()
             },
             dflash2: Drafter {
                 repo: "RadixArk/Qwen4-35B-A3B-Dflash2".to_owned(),
+                revision: "e2d573467f835d61d460885e34eb2b0fdd52f187".to_owned(),
                 ..Drafter::default()
             },
         }
@@ -74,8 +84,11 @@ pub fn config() -> &'static Config {
         match parsed {
             Some(config) => config,
             None => {
+                // 只在文件不存在时写默认值：用户改坏的配置保留原样，便于修正。
                 let config = Config::default();
-                write_default(&path, &config);
+                if !path.exists() {
+                    write_default(&path, &config);
+                }
                 config
             }
         }

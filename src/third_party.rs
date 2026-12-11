@@ -3,102 +3,167 @@
 //! 上游安装器只认 `setup.py` 里自己的 `MODELS/FAMILIES`，不能直接从这个仓库下载；
 //! 所以这里先由 App 下载文件（支持断点续传），再调用上游的
 //! `--gguf-dir/--custom-label` 通道登记成一个自有构建。官方目录文件不会被改动。
+//!
+//! 清单来自 `<程序目录>\config\third_party.json`；文件不存在或读不懂时使用内置默认值并写回一份，
+//! 所以新增模型/量化通常只需要改这个 JSON。
+
+use std::path::Path;
+use std::sync::OnceLock;
+
+use serde::{Deserialize, Serialize};
+
+const FILE: &str = "third_party.json";
 
 /// 一个需要下载的文件：仓库里的名字、精确字节数与 SHA-256（用于核对完整性）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoteFile {
-    pub name: &'static str,
+    pub name: String,
     pub bytes: u64,
-    pub sha256: &'static str,
+    pub sha256: String,
 }
 
 /// 一个可安装的量化版本。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Build {
     /// 与 `strata models list` 的模型 id 一致（运行配置 `strata-<id>.json` 的后半段）。
-    pub id: &'static str,
+    pub id: String,
     /// 量化展示名。
-    pub label: &'static str,
+    pub label: String,
     /// 一句说明（下载大小 / 适合的显存）。
-    pub about: &'static str,
+    pub about: String,
     /// 主 GGUF（单文件，PLE n-gram 表也在里面）。
     pub main: RemoteFile,
     /// 登记到上游时用的名字（`--custom-label`），决定运行配置的文件名。
-    pub install_label: &'static str,
+    pub install_label: String,
 }
 
-/// 仓库的固定修订：文件地址和 SHA-256 都按这个修订来。
-pub const REVISION: &str = "81a0b3d826fcfb27cdc3a04ee91df94218a451d7";
-/// 仓库路径（Hugging Face 命名空间/名字）。
-pub const REPO: &str = "OpenUncensored/Qwen4-35B-A3B-Uncensored-GGUF";
-/// 下载源，按顺序尝试。`hf-mirror.com` 在直连 Hugging Face 不通时可用。
-pub const ENDPOINTS: [&str; 2] = ["https://hf-mirror.com", "https://huggingface.co"];
-
-/// 模型文件落盘的子目录（位于设置里的模型目录下）。
-pub const FOLDER: &str = "qwen4-uncensored";
-/// 登记的运行配置按哪个官方家族/规格运行。
-pub const BASE_FAMILY: &str = "qwen4-35b-a3b";
-pub const BASE_MODEL: &str = "UD-Q4_K_XL";
-/// 目录里展示的家族名。
-pub const FAMILY_TITLE: &str = "Qwen4-35B-A3B Uncensored";
-
-/// 每个量化共用的图片编码器。
-pub const MMPROJ: RemoteFile = RemoteFile {
-    name: "mmproj-Qwen4-35B-A3B-Uncensored-BF16.gguf",
-    bytes: 902_822_528,
-    sha256: "b655d0bee61dd8c7832840d775fc184bf264d606412f1bf19967b5fd2416fead",
-};
-
-const BUILDS: [Build; 3] = [
-    Build {
-        id: "qwen4-35b-a3b-custom-qwen4-uncensored-q4-k-m",
-        label: "Q4_K_M",
-        about: "4-bit 校准量化，36 GB，32 GB 显存可跑",
-        main: RemoteFile {
-            name: "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf",
-            bytes: 36_007_915_296,
-            sha256: "15de1f950864ffa55ab2dcfe1da06addb69cff87e83538afed2165024d329e05",
-        },
-        install_label: "Qwen4-Uncensored-Q4_K_M",
-    },
-    Build {
-        id: "qwen4-35b-a3b-custom-qwen4-uncensored-q6-k",
-        label: "Q6_K",
-        about: "6-bit，51 GB，质量更高、需要更多显存/内存",
-        main: RemoteFile {
-            name: "Qwen4-35B-A3B-Uncensored-Q6_K.gguf",
-            bytes: 51_009_596_992,
-            sha256: "ec86bd1014fd5b7fa216a745a90ccc67b9151f9e6be1cf022e2aa286f2e2db12",
-        },
-        install_label: "Qwen4-Uncensored-Q6_K",
-    },
-    Build {
-        id: "qwen4-35b-a3b-custom-qwen4-uncensored-q8-0",
-        label: "Q8_0",
-        about: "8-bit 近无损，59 GB，最慢",
-        main: RemoteFile {
-            name: "Qwen4-35B-A3B-Uncensored-Q8_0.gguf",
-            bytes: 59_402_710_592,
-            sha256: "5bfd1e957ebb901c1737ba6253f1fa1aa4bf1047355a06c4903d48028eb3580f",
-        },
-        install_label: "Qwen4-Uncensored-Q8_0",
-    },
-];
-
-pub fn builds() -> &'static [Build] {
-    &BUILDS
+/// 一个第三方模型家族：同一个仓库下的多个量化共用一个图片编码器和下载地址。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Family {
+    /// 模型目录里的家族 key（`CatalogFamily.family`）。
+    pub family: String,
+    /// 目录里展示的家族名。
+    pub title: String,
+    /// 登记的运行配置按哪个官方家族/规格运行。
+    pub base_family: String,
+    pub base_model: String,
+    /// 模型文件落盘的子目录（位于设置里的模型目录下）。
+    pub folder: String,
+    /// 仓库路径（Hugging Face 命名空间/名字）。
+    pub repo: String,
+    /// 仓库的固定修订：文件地址和 SHA-256 都按这个修订来。
+    pub revision: String,
+    /// 下载源，按顺序尝试。`hf-mirror.com` 在直连 Hugging Face 不通时可用。
+    pub endpoints: Vec<String>,
+    /// 每个量化共用的图片编码器。
+    pub mmproj: RemoteFile,
+    /// 可安装的量化列表。
+    pub builds: Vec<Build>,
 }
 
-pub fn build(id: &str) -> Option<&'static Build> {
-    BUILDS
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Manifest {
+    pub families: Vec<Family>,
+}
+
+/// 内置默认清单：与 `assets/third_party.default.json` 同一份，打包脚本也复制它。
+const DEFAULT_JSON: &str = include_str!("../assets/third_party.default.json");
+
+static MANIFEST: OnceLock<Manifest> = OnceLock::new();
+
+pub fn manifest() -> &'static Manifest {
+    MANIFEST.get_or_init(|| {
+        let path = crate::storage::app_dir().join(FILE);
+        let parsed = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok())
+            .filter(|manifest| !manifest.families.is_empty());
+        match parsed {
+            Some(manifest) => manifest,
+            None => {
+                // 只在文件不存在时写默认值：用户改坏的配置保留原样，避免覆盖掉新增的模型条目。
+                let manifest: Manifest =
+                    serde_json::from_str(DEFAULT_JSON).expect("assets/third_party.default.json");
+                if !path.exists() {
+                    write_default(&path);
+                }
+                manifest
+            }
+        }
+    })
+}
+
+fn write_default(path: &Path) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, DEFAULT_JSON);
+}
+
+pub fn families() -> &'static [Family] {
+    &manifest().families
+}
+
+/// 按 build id 找到所属家族与量化。
+pub fn build(id: &str) -> Option<(&'static Family, &'static Build)> {
+    families().iter().find_map(|family| {
+        family
+            .builds
+            .iter()
+            .find(|build| build.id.eq_ignore_ascii_case(id))
+            .map(|build| (family, build))
+    })
+}
+
+/// 某个文件在仓库里的下载地址（按 family 的 endpoints 顺序）。
+pub fn urls(family: &Family, file: &RemoteFile) -> Vec<String> {
+    family
+        .endpoints
         .iter()
-        .find(|build| build.id.eq_ignore_ascii_case(id))
-}
-
-/// 某个文件在仓库里的下载地址（按 ENDPOINTS 顺序）。
-pub fn urls(file: &RemoteFile) -> Vec<String> {
-    ENDPOINTS
-        .iter()
-        .map(|endpoint| format!("{endpoint}/{REPO}/resolve/{REVISION}/{}", file.name))
+        .map(|endpoint| {
+            format!(
+                "{}/{}/resolve/{}/{}",
+                endpoint.trim_end_matches('/'),
+                family.repo.trim_end_matches('/'),
+                family.revision,
+                file.name
+            )
+        })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn defaults() -> Manifest {
+        serde_json::from_str(DEFAULT_JSON).expect("assets/third_party.default.json")
+    }
+
+    #[test]
+    fn default_manifest_has_downloadable_builds() {
+        let manifest = defaults();
+        assert!(!manifest.families.is_empty());
+        for family in &manifest.families {
+            assert!(!family.builds.is_empty(), "{} 没有量化", family.family);
+            assert!(!family.endpoints.is_empty(), "{} 没有下载源", family.family);
+            for build in &family.builds {
+                assert_eq!(build.main.sha256.len(), 64);
+                assert_eq!(family.mmproj.sha256.len(), 64);
+            }
+        }
+    }
+
+    #[test]
+    fn urls_follow_endpoint_order_and_revision() {
+        let manifest = defaults();
+        let family = &manifest.families[0];
+        let build = &family.builds[0];
+        let urls = urls(family, &build.main);
+        assert_eq!(urls.len(), family.endpoints.len());
+        assert!(urls[0].starts_with(&format!(
+            "{}/{}/resolve/{}/{}",
+            family.endpoints[0], family.repo, family.revision, build.main.name
+        )));
+    }
 }
