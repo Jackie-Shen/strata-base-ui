@@ -193,7 +193,7 @@ try {
 } catch {
     $freeGb = $null
 }
-if ($freeGb -ne $null -and $freeGb -lt 70) {
+if ($null -ne $freeGb -and $freeGb -lt 70) {
     Write-Warning ("{0} 盘剩余 {1:N1} GB；trunk view + pack + 运行文件约需 25 GB，建议先腾出空间。" -f $driveName, $freeGb)
 }
 
