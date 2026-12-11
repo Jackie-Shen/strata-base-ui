@@ -883,29 +883,35 @@ impl App {
         })
     }
 
-    /// 官方模型都支持 MTP；第三方仓库按 `config/drafters.json` 的 `mtp.enabled` 决定。
+    /// 官方模型都支持 MTP；第三方家族按 `third_party.json` 的 `mtp.enabled`，
+    /// 未配置时沿用 `config/drafters.json` 的全局默认。
     pub fn mtp_available(&self) -> bool {
-        let profile = self.selected_profile();
-        if crate::third_party::build(&profile.model_id).is_some() {
-            return crate::drafters::mtp_enabled();
-        }
-        true
+        self.third_party_drafter_available("mtp")
     }
 
-    /// 官方模型都支持 DFlash2；第三方仓库按 `config/drafters.json` 的 `dflash2.enabled` 决定。
+    /// 官方模型都支持 DFlash2；第三方家族按 `third_party.json` 的 `dflash2.enabled`，
+    /// 未配置时沿用 `config/drafters.json` 的全局默认。
     pub fn dflash_available(&self) -> bool {
+        self.third_party_drafter_available("dflash2")
+    }
+
+    fn third_party_drafter_available(&self, mode: &str) -> bool {
         let profile = self.selected_profile();
-        if crate::third_party::build(&profile.model_id).is_some() {
-            return crate::drafters::dflash2_enabled();
+        match crate::third_party::build(&profile.model_id) {
+            Some((family, _)) => family.drafter_enabled(mode),
+            None => true,
         }
-        true
     }
 
     /// 关闭了某种草稿方式时，把历史配置里已不可用的选择回退到仍可用的方式。
     fn normalize_drafting(profile: &mut Profile) -> bool {
-        let third_party = crate::third_party::build(&profile.model_id).is_some();
-        let mtp = !third_party || crate::drafters::mtp_enabled();
-        let dflash = !third_party || crate::drafters::dflash2_enabled();
+        let (mtp, dflash) = match crate::third_party::build(&profile.model_id) {
+            Some((family, _)) => (
+                family.drafter_enabled("mtp"),
+                family.drafter_enabled("dflash2"),
+            ),
+            None => (true, true),
+        };
         let next = match profile.drafting {
             Drafting::Mtp if !mtp => Some(if dflash {
                 Drafting::DFlash
@@ -1245,8 +1251,22 @@ impl App {
             .as_ref()
             .map(|size| size.model.clone())
             .unwrap_or_default();
+        // 第三方家族可以单独指定草稿来源；官方模型沿用全局 drafters.json。
+        let drafter_source = crate::third_party::build(&profile.model_id)
+            .map(|(third_party, _)| third_party.drafter_source(mode))
+            .unwrap_or_else(|| crate::drafters::source_for(mode).map(str::to_owned));
         Task::run(
-            draft_download_stream(cli, options, config, family, model, mode, stage, control),
+            draft_download_stream(
+                cli,
+                options,
+                config,
+                family,
+                model,
+                mode,
+                drafter_source,
+                stage,
+                control,
+            ),
             move |event| Message::DownloadProgress(seq, event),
         )
     }
@@ -4513,10 +4533,10 @@ fn third_party_download_stream(
 
         // tokenizer 交给安装器：先用本机 HF tokenizer，没有就从官方源按 SHA-256 下载。
         let _ = tx.send(DownloadEvent::Step(steps[2].clone()));
-        // MTP 在安装器里构建：它自己的来源优先于全局“模型下载来源”。
+        // MTP 在安装器里构建：本家族的来源优先，其次是全局“模型下载来源”。
         let mut install_options = options.clone();
-        if let Some(source) = crate::drafters::source_for("mtp") {
-            install_options.download_source = Some(source.to_owned());
+        if let Some(source) = family.drafter_source("mtp") {
+            install_options.download_source = Some(source);
         }
         let (ok, message) = run_installer_jsonl(
             cli.install_custom(family, build, &dir, &install_options),
@@ -4643,6 +4663,7 @@ fn draft_download_stream(
     family: String,
     model: String,
     mode: &'static str,
+    source: Option<String>,
     stage: String,
     control: Arc<DownloadControl>,
 ) -> impl iced::futures::Stream<Item = DownloadEvent> + Send + 'static {
@@ -4650,8 +4671,8 @@ fn draft_download_stream(
     tokio::spawn(async move {
         let _ = tx.send(DownloadEvent::Step(stage));
         let mut options = options;
-        if let Some(source) = crate::drafters::source_for(mode) {
-            options.download_source = Some(source.to_owned());
+        if let Some(source) = source {
+            options.download_source = Some(source);
         }
         let command = match config.filter(|path| std::path::Path::new(path).is_file()) {
             Some(path) => cli.drafting_fetch_config(&path, mode, &options),

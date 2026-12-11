@@ -51,7 +51,19 @@
           },
           "install_label": "Qwen4-Uncensored-Q8_0"
         }
-      ]
+      ],
+      "mtp": {
+        "enabled": true,
+        "source": "auto",
+        "repo": "Qwen/Qwen4-35B-A3B",
+        "revision": "e45bb9529f2e6c3f4c2c91926a3e1619f296d"
+      },
+      "dflash2": {
+        "enabled": true,
+        "source": "auto",
+        "repo": "RadixArk/Qwen4-35B-A3B-Dflash2",
+        "revision": "e2d573467f835d61d460885e34eb2b0fdd52f187"
+      }
     }
   ]
 }

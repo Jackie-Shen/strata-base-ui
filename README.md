@@ -74,7 +74,7 @@ cargo build --release --locked
 
 模型和引擎可在界面中显式指定其他目录，切换目录不会移动已有文件。API Key 由应用保存在 Windows 凭据管理器中。可识别的外部 Strata 实例仅供查看。
 
-`config\drafters.json` 控制预测草稿：`enabled` 决定界面是否提供 MTP / DFlash2，`source` 可选 `auto`、`huggingface` 或 `modelscope`；`repo` / `revision` 记录 CLI 实际使用的仓库与固定修订（草稿由 CLI 下载并按 SHA-256 校验，单改这两项不会切换下载地址）。`config\third_party.json` 是第三方 GGUF 模型清单：新增模型或量化时，在 `families` 里加一条 `builds`，填好仓库、修订、文件名、字节数和 SHA-256 即可，无需改代码。同一架构的模型变体共用同一份草稿。
+`config\drafters.json` 是预测草稿的全局默认：`enabled` 决定界面是否提供 MTP / DFlash2，`source` 可选 `auto`、`huggingface` 或 `modelscope`；`repo` / `revision` 记录 CLI 实际使用的仓库与固定修订（草稿由 CLI 下载并按 SHA-256 校验，单改这两项不会切换下载地址）。`config\third_party.json` 是第三方 GGUF 模型清单：新增模型或量化时，在 `families` 里加一条 `builds`，填好仓库、修订、文件名、字节数和 SHA-256 即可；该家族的 `mtp` / `dflash2` 可单独覆盖 `enabled`、`source`、`repo`、`revision`，不写就沿用全局 `drafters.json`。同一架构的模型变体共用同一份草稿。
 
 `config\` 和 `cli\` 可能包含凭据、代理配置、模型路径和本地日志。发布时不要把使用过的 `config\` 或 `cli\` 整体打包或提交；`scripts\package-release.ps1` 只复制干净的 Control 运行时代码，并排除已在源码仓库忽略的配置和模型数据。
 

@@ -59,6 +59,42 @@ pub struct Family {
     pub mmproj: RemoteFile,
     /// 可安装的量化列表。
     pub builds: Vec<Build>,
+    /// 本家族是否提供 MTP，以及下载来源；省略时使用 `config/drafters.json` 的全局默认。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtp: Option<crate::drafters::Drafter>,
+    /// 本家族是否提供 DFlash2，以及下载来源；省略时使用 `config/drafters.json` 的全局默认。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dflash2: Option<crate::drafters::Drafter>,
+}
+
+impl Family {
+    fn drafter(&self, mode: &str) -> Option<&crate::drafters::Drafter> {
+        match mode {
+            "mtp" => self.mtp.as_ref(),
+            "dflash2" => self.dflash2.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// 本家族是否在界面提供该草稿方式；未单独配置时沿用全局 `drafters.json`。
+    pub fn drafter_enabled(&self, mode: &str) -> bool {
+        if let Some(drafter) = self.drafter(mode) {
+            return drafter.enabled;
+        }
+        match mode {
+            "mtp" => crate::drafters::mtp_enabled(),
+            "dflash2" => crate::drafters::dflash2_enabled(),
+            _ => true,
+        }
+    }
+
+    /// 本家族该草稿方式的下载来源（huggingface / modelscope）；未配置时沿用全局。
+    pub fn drafter_source(&self, mode: &str) -> Option<String> {
+        if let Some(drafter) = self.drafter(mode) {
+            return crate::drafters::source_of(drafter).map(str::to_owned);
+        }
+        crate::drafters::source_for(mode).map(str::to_owned)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

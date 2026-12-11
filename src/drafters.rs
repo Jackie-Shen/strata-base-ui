@@ -112,16 +112,21 @@ pub fn dflash2_enabled() -> bool {
     config().dflash2.enabled
 }
 
-/// 该草稿方式在下载时使用的来源；`None` 表示沿用全局“模型下载来源”。
+/// 某个草稿配置在下载时使用的来源；`None` 表示沿用全局“模型下载来源”。
+pub fn source_of(drafter: &Drafter) -> Option<&str> {
+    match drafter.source.trim().to_ascii_lowercase().as_str() {
+        "huggingface" | "hf" => Some("huggingface"),
+        "modelscope" | "ms" => Some("modelscope"),
+        _ => None,
+    }
+}
+
+/// 全局草稿配置在下载时使用的来源；`None` 表示沿用全局“模型下载来源”。
 pub fn source_for(mode: &str) -> Option<&'static str> {
     let drafter = match mode {
         "mtp" => &config().mtp,
         "dflash2" => &config().dflash2,
         _ => return None,
     };
-    match drafter.source.trim().to_ascii_lowercase().as_str() {
-        "huggingface" | "hf" => Some("huggingface"),
-        "modelscope" | "ms" => Some("modelscope"),
-        _ => None,
-    }
+    source_of(drafter)
 }
