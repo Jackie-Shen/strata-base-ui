@@ -1645,7 +1645,8 @@ impl App {
             .and_then(|id| self.profiles.iter().position(|profile| profile.id == id))
             .unwrap_or(0)
             .min(self.profiles.len() - 1);
-        self.state_dirty = false;
+        self.state_dirty = true;
+        self.persist();
         true
     }
 
