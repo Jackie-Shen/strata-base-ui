@@ -168,6 +168,15 @@ impl DraftPlan {
     pub fn blocks_start(&self) -> bool {
         self.needed && self.serves
     }
+
+    /// 这次选择要下载的草稿：`choice` 是解析后的选择，`drafter` 是缺文件时引擎
+    /// 现在会退回用的那一种。提示下载时应看 `choice`，否则选了 DFlash2 也会显示 MTP。
+    pub fn download_drafter(&self) -> &str {
+        match self.choice.as_str() {
+            "mtp" | "dflash2" => self.choice.as_str(),
+            _ => self.drafter.as_str(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1008,4 +1017,35 @@ pub fn profile_id_for(model: &str) -> String {
         out.push_str("profile");
     }
     out
+}
+
+#[cfg(test)]
+mod draft_plan_tests {
+    use super::*;
+
+    fn plan(choice: &str, drafter: &str, mtp_needed: bool) -> DraftPlan {
+        DraftPlan {
+            needed: true,
+            serves: true,
+            choice: choice.to_owned(),
+            drafter: drafter.to_owned(),
+            mtp_needed,
+            ..DraftPlan::default()
+        }
+    }
+
+    #[test]
+    fn download_drafter_follows_the_choice_not_the_fallback() {
+        // 选了 DFlash2 但还没下载：引擎暂时退回 MTP，提示仍应是 DFlash2。
+        let dflash = plan("dflash2", "mtp", false);
+        assert_eq!(dflash.download_drafter(), "dflash2");
+        assert!(dflash.blocks_start());
+
+        // 选 MTP。
+        assert_eq!(plan("mtp", "mtp", true).download_drafter(), "mtp");
+
+        // 旧版 CLI 没有解析后的 choice 时，退回引擎实际会用的草稿。
+        assert_eq!(plan("", "dflash2", false).download_drafter(), "dflash2");
+        assert_eq!(plan("auto", "mtp", true).download_drafter(), "mtp");
+    }
 }

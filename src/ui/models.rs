@@ -823,10 +823,11 @@ fn draft_status<'a>(app: &'a App) -> Option<Element<'a, Message>> {
     }
     let plan = app.selected_draft_plan()?;
     if plan.blocks_start() {
-        let draft = if app.mtp_available() && (plan.mtp_needed || plan.drafter == "mtp") {
-            lang.drafting_mtp()
-        } else {
+        // 以解析后的选择为准：DFlash2 缺失时引擎会暂时退回 MTP，但不能因此提示 MTP。
+        let draft = if plan.download_drafter() == "dflash2" {
             lang.drafting_dflash()
+        } else {
+            lang.drafting_mtp()
         };
         let label = lang.draft_download_needed().replace("{draft}", draft);
         return Some(
