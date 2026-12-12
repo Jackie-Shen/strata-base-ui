@@ -388,6 +388,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes the real HKCU Run key; run manually with --ignored"]
     fn autostart_roundtrip() {
         // 测试会写真实 HKCU；结束后必须恢复原值，不能把用户的自启项留成测试 exe。
         let before = super::read_autostart_value();

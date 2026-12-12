@@ -99,6 +99,13 @@ fn runtime_strip(app: &App) -> Element<'_, Message> {
         .spacing(8)
         .align_y(Alignment::Center);
 
+    if app.phase == ServicePhase::Unknown && profile.is_some() {
+        content = content.push(components::small_icon(
+            icons::STOP,
+            lang.action_pause(),
+            Message::ServiceAction,
+        ));
+    }
     if profile.is_some() && app.phase.is_ready() {
         content = content
             .push(components::small_icon(
@@ -174,7 +181,7 @@ fn profile_list(app: &App, compact: bool) -> Element<'_, Message> {
 fn profile_item<'a>(app: &App, index: usize, profile: &'a Profile) -> Element<'a, Message> {
     let lang = app.lang();
     let selected = app.selected == index;
-    let running = app.service_profile == Some(index) && app.phase.is_ready();
+    let running = app.is_running_index(index);
 
     let status = if running {
         badge(lang.label_running(), Tone::Success)
@@ -257,7 +264,7 @@ fn profile_item<'a>(app: &App, index: usize, profile: &'a Profile) -> Element<'a
 fn profile_editor(app: &App) -> Element<'_, Message> {
     let lang = app.lang();
     let profile = app.selected_profile();
-    let running = app.service_profile == Some(app.selected) && app.phase.is_ready();
+    let running = app.is_running_index(app.selected);
 
     let draft_pending = app.draft_check_pending();
     let can_start = (app.phase.can_start() || app.phase.is_ready())
@@ -288,7 +295,7 @@ fn profile_editor(app: &App) -> Element<'_, Message> {
     let remove_message = (!running
         && app.profiles.len() > 1
         && !matches!(app.phase, ServicePhase::Starting | ServicePhase::Stopping)
-        && app.pending_start != Some(app.selected))
+        && app.pending_start != Some(profile.id))
     .then_some(Message::RequestRemoveProfile);
 
     let action_icon = if running {
@@ -549,70 +556,44 @@ fn model_section(app: &App) -> Element<'_, Message> {
     .spacing(8);
 
     if profile.source_config.is_none() || profile.missing {
-        content = content.push(
-            container(
-                row![
-                    text(if profile.source_config.is_none() {
-                        match profile.local_path.as_deref() {
-                            Some(path) => {
-                                let name = std::path::Path::new(path)
-                                    .file_name()
-                                    .and_then(|name| name.to_str())
-                                    .unwrap_or(path);
-                                if profile.missing {
-                                    lang.local_gguf_missing().replace("{file}", name)
-                                } else {
-                                    lang.local_gguf_unbound().replace("{file}", name)
-                                }
-                            }
-                            None => {
-                                if app.download_target().is_some() {
-                                    lang.download_needed().to_owned()
-                                } else if app.selected_catalog_size().is_some() {
-                                    lang.bind_installed_model().to_owned()
-                                } else {
-                                    lang.download_unavailable().to_owned()
-                                }
-                            }
-                        }
+        let message = if profile.source_config.is_none() {
+            match profile.local_path.as_deref() {
+                Some(path) => {
+                    let name = std::path::Path::new(path)
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or(path);
+                    if profile.missing {
+                        lang.local_gguf_missing().replace("{file}", name)
                     } else {
-                        lang.missing_file().to_owned()
-                    })
-                    .size(11.5)
-                    .color(theme::WARNING)
-                    .width(Length::Fill),
-                    if profile.source_config.is_none() && profile.local_path.is_some() {
-                        small(lang.relocate(), Message::RelocateModel)
+                        lang.local_gguf_unbound().replace("{file}", name)
+                    }
+                }
+                None => {
+                    if app.download_target().is_some() {
+                        lang.download_needed().to_owned()
+                    } else if app.selected_catalog_size().is_some() {
+                        lang.bind_installed_model().to_owned()
                     } else {
-                        Space::new().width(Length::Fixed(0.0)).into()
-                    },
-                ]
-                .align_y(Alignment::Center),
-            )
-            .style(|_| container::Style {
-                background: Some(iced::Background::Color(iced::Color::from_rgb8(
-                    0x2A, 0x23, 0x18,
-                ))),
-                border: iced::Border {
-                    color: iced::Color::from_rgb8(0x65, 0x52, 0x3A),
-                    width: 1.0,
-                    radius: 6.0.into(),
-                },
-                ..container::Style::default()
-            })
-            .padding(Padding::from([5.0, 8.0]))
-            .width(Length::Fill),
-        );
+                        lang.download_unavailable().to_owned()
+                    }
+                }
+            }
+        } else {
+            lang.missing_file().to_owned()
+        };
+        let relocate = (profile.source_config.is_none() && profile.local_path.is_some())
+            .then(|| small(lang.relocate(), Message::RelocateModel));
+        content = content.push(components::notice(Tone::Warning, message, relocate));
     }
 
     // 模型/量化下拉的数据源为空时，点开只会得到一个空列表；直接说明原因。
     if app.cli.is_none() || (app.catalog.is_empty() && app.available_models.is_empty()) {
-        content = content.push(
-            text(lang.catalog_unavailable())
-                .size(11.0)
-                .color(theme::WARNING)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-        );
+        content = content.push(components::notice(
+            Tone::Warning,
+            lang.catalog_unavailable(),
+            None,
+        ));
     }
 
     // 自有构建：说明它按哪个官方家族/规格运行，避免被误认为官方可下载型号。
@@ -622,23 +603,21 @@ fn model_section(app: &App) -> Element<'_, Message> {
         } else {
             profile.custom_base.clone()
         };
-        content = content.push(
-            text(lang.custom_model_hint().replace("{base}", &base))
-                .size(11.0)
-                .color(theme::ACCENT)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-        );
+        content = content.push(components::notice(
+            Tone::Accent,
+            lang.custom_model_hint().replace("{base}", &base),
+            None,
+        ));
     } else if let Some(size) = app.selected_catalog_size()
         && size.third_party.is_some()
         && !size.installed
     {
         let base = service::custom_base_label(&size.family, &size.model);
-        content = content.push(
-            text(lang.third_party_hint().replace("{base}", &base))
-                .size(11.0)
-                .color(theme::ACCENT)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-        );
+        content = content.push(components::notice(
+            Tone::Accent,
+            lang.third_party_hint().replace("{base}", &base),
+            None,
+        ));
     }
 
     let catalog_size = app.selected_catalog_size();
@@ -805,13 +784,11 @@ fn draft_status<'a>(app: &'a App) -> Option<Element<'a, Message>> {
         return None;
     }
     if let Some(error) = app.draft_check_error() {
-        return Some(
-            text(lang.draft_check_failed().replace("{error}", error))
-                .size(11.0)
-                .color(theme::WARNING)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                .into(),
-        );
+        return Some(components::notice(
+            Tone::Warning,
+            lang.draft_check_failed().replace("{error}", error),
+            None,
+        ));
     }
     if app.draft_check_pending() {
         return Some(
@@ -830,43 +807,18 @@ fn draft_status<'a>(app: &'a App) -> Option<Element<'a, Message>> {
             lang.drafting_mtp()
         };
         let label = lang.draft_download_needed().replace("{draft}", draft);
-        return Some(
-            container(
-                row![
-                    text(label)
-                        .size(11.5)
-                        .color(theme::WARNING)
-                        .width(Length::Fill)
-                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                    small(lang.action_download(), Message::BeginDownload),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            )
-            .style(|_| container::Style {
-                background: Some(iced::Background::Color(iced::Color::from_rgb8(
-                    0x2A, 0x23, 0x18,
-                ))),
-                border: iced::Border {
-                    color: iced::Color::from_rgb8(0x65, 0x52, 0x3A),
-                    width: 1.0,
-                    radius: 6.0.into(),
-                },
-                ..container::Style::default()
-            })
-            .padding(Padding::from([5.0, 8.0]))
-            .width(Length::Fill)
-            .into(),
-        );
+        return Some(components::notice(
+            Tone::Warning,
+            label,
+            Some(small(lang.action_download(), Message::BeginDownload)),
+        ));
     }
     if !plan.serves {
-        return Some(
-            text(lang.draft_unsupported())
-                .size(11.0)
-                .color(theme::WARNING)
-                .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                .into(),
-        );
+        return Some(components::notice(
+            Tone::Warning,
+            lang.draft_unsupported(),
+            None,
+        ));
     }
     plan.ready.then(|| {
         text(lang.draft_ready())

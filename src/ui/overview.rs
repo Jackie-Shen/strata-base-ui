@@ -168,11 +168,13 @@ fn service_strip(app: &App) -> Element<'_, Message> {
     );
 
     let action = match app.phase {
-        ServicePhase::Ready | ServicePhase::Unready => components::danger_icon_maybe(
-            icons::STOP,
-            lang.action_pause(),
-            Some(Message::ServiceAction),
-        ),
+        ServicePhase::Ready | ServicePhase::Unready | ServicePhase::Unknown => {
+            components::danger_icon_maybe(
+                icons::STOP,
+                lang.action_pause(),
+                Some(Message::ServiceAction),
+            )
+        }
         ServicePhase::External | ServicePhase::Starting | ServicePhase::Stopping => {
             primary_icon_maybe(icons::PLAY, lang.action_start(), None)
         }
@@ -286,11 +288,10 @@ fn service_strip(app: &App) -> Element<'_, Message> {
 fn fact<'a>(label: &'a str, value: String) -> Element<'a, Message> {
     column![
         text(label)
-            .size(9.5)
-            .font(crate::fonts::mono())
-            .color(iced::Color::from_rgb8(0x8B, 0xA4, 0x97)),
+            .size(11.0)
+            .color(iced::Color::from_rgb8(0x9C, 0xB3, 0xA7)),
         text(value)
-            .size(13.0)
+            .size(13.5)
             .font(crate::fonts::semibold())
             .color(theme::TEXT)
             .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
@@ -560,17 +561,14 @@ fn stat<'a>(label: &'a str, value: String, extra: Option<String>) -> Element<'a,
             .color(theme::TEXT)
     ];
     if let Some(extra) = extra {
-        line = line.push(text(extra).size(10.0).color(theme::ACCENT));
+        line = line.push(text(extra).size(11.0).color(theme::ACCENT));
     }
 
     column![
-        text(label)
-            .size(9.5)
-            .font(crate::fonts::mono())
-            .color(theme::SOFT),
-        line.spacing(4).align_y(Alignment::Center),
+        text(label).size(11.0).color(theme::SOFT),
+        line.spacing(5).align_y(Alignment::End),
     ]
-    .spacing(2)
+    .spacing(4)
     .width(Length::Fill)
     .padding(Padding::from([0.0, 12.0]))
     .into()

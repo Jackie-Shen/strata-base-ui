@@ -1,6 +1,8 @@
 //! 本地持久化：设置、配置草稿与运行配置副本。
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::model::{Profile, Settings};
 
@@ -152,11 +154,32 @@ pub fn load_download_source() -> Option<String> {
     None
 }
 
-pub fn save_settings(settings: &Settings) {
+static SETTINGS_GENERATION: AtomicU64 = AtomicU64::new(0);
+static SETTINGS_WRITTEN: Mutex<u64> = Mutex::new(0);
+
+/// 为一次设置写入领取序号；序号在“取快照”时领取，写入时只接受比已写入更新的快照。
+pub fn settings_generation() -> u64 {
+    SETTINGS_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// 按序号写设置：后台线程上较旧的快照晚到时直接丢弃，不会覆盖界面线程刚写入的新值；
+/// 互斥锁同时保证两个写入不会争用同一个临时文件。
+pub fn save_settings_at(settings: &Settings, generation: u64) {
+    let Ok(mut written) = SETTINGS_WRITTEN.lock() else {
+        return;
+    };
+    if generation < *written {
+        return;
+    }
     ensure_dir();
     if let Ok(bytes) = serde_json::to_vec_pretty(settings) {
         let _ = write_atomic(&settings_path(), &bytes);
     }
+    *written = generation;
+}
+
+pub fn save_settings(settings: &Settings) {
+    save_settings_at(settings, settings_generation());
 }
 
 fn dir_has_entries(path: &Path) -> bool {
@@ -380,6 +403,8 @@ pub fn remove_cli_profile(cli_profile: &str, profile_id: u64) {
     if !cli_profile.is_empty() {
         let dir = crate::model::default_portable_root().join("profiles");
         let _ = std::fs::remove_file(dir.join(format!("{cli_profile}.json")));
+        // 同时清掉本应用为它生成的运行配置副本，避免删除后留下孤儿文件。
+        let _ = std::fs::remove_file(run_config_dir().join(format!("{cli_profile}.json")));
     }
     let account = if cli_profile.trim().is_empty() {
         format!("profile-{profile_id}")
@@ -636,6 +661,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes the real Windows Credential Manager; run manually with --ignored"]
     fn keyring_roundtrip() {
         let account = "strata-base-ui-test-account";
         super::write_secret(account, "test-secret");

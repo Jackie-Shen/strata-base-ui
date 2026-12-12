@@ -27,13 +27,20 @@ pub fn view(app: &App) -> Element<'_, Message> {
         body = body.push(
             container(
                 column![
-                    components::icon(icons::CHIP, 22.0, theme::SOFT),
-                    text(lang.engine_empty()).size(12.0).color(theme::SOFT),
+                    container(components::icon(icons::CHIP, 24.0, theme::ACCENT))
+                        .style(theme::readout)
+                        .padding(12),
+                    text(lang.engine_missing_title())
+                        .size(14.0)
+                        .font(crate::fonts::semibold())
+                        .color(theme::TEXT),
+                    text(lang.engine_empty()).size(12.0).color(theme::MUTED),
                 ]
-                .spacing(10),
+                .spacing(10)
+                .align_x(Alignment::Center),
             )
             .style(theme::panel)
-            .padding(26)
+            .padding(Padding::from([32.0, 26.0]))
             .width(Length::Fill)
             .center_x(Length::Fill),
         );
@@ -216,7 +223,7 @@ fn version_row<'a>(
             components::small_icon_maybe(
                 icons::RESTART,
                 lang.rollback_to(),
-                (!app.engine_busy).then(|| Message::UseEngine(version.raw.clone(), family.shared)),
+                (!app.engine_busy).then(|| Message::RollbackEngine(version.raw.clone())),
             ),
             components::small_icon_maybe(
                 icons::TRASH,

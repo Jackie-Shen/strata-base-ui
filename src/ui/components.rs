@@ -324,7 +324,11 @@ pub fn small_icon_maybe<'a>(
 }
 
 /// 线性图标：尺寸与着色由调用处决定，图标本身只提供形状。
+///
+/// 尺寸取整：光栅按整数像素生成，而 12.5 这类小数尺寸的绘制框会让位图被重采样，
+/// 1 px 粗的横竖笔画（例如“新建配置”的加号）可能整条消失。
 pub fn icon<'a>(bytes: &'static [u8], size: f32, color: Color) -> Element<'a, Message> {
+    let size = size.round();
     svg(svg::Handle::from_memory(bytes))
         .width(Length::Fixed(size))
         .height(Length::Fixed(size))
@@ -413,6 +417,45 @@ pub fn directory_control<'a>(
         controls = controls.push(small(lang.action_restore_default(), restore));
     }
     controls.into()
+}
+
+/// 行内提示条：图标 + 文案（+ 可选操作）。警告与说明统一用它，不再混用裸彩色文字。
+pub fn notice<'a>(
+    tone: Tone,
+    message: impl Into<String>,
+    action: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    let (fg, bg, edge) = badge_colors(tone);
+    let glyph = match tone {
+        Tone::Warning | Tone::Danger => crate::icons::ALERT,
+        _ => crate::icons::INFO,
+    };
+    let mut line = row![
+        icon(glyph, 14.0, tone_color(tone)),
+        text(message.into())
+            .size(11.5)
+            .color(fg)
+            .width(Length::Fill)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center);
+    if let Some(action) = action {
+        line = line.push(action);
+    }
+    container(line)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border {
+                color: edge,
+                width: 1.0,
+                radius: theme::RADIUS_BUTTON.into(),
+            },
+            ..container::Style::default()
+        })
+        .padding(Padding::from([6.0, 10.0]))
+        .width(Length::Fill)
+        .into()
 }
 
 /// 眉标：等宽小字，用来给分区一个可扫读的标签。

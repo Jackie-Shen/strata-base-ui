@@ -85,11 +85,9 @@ impl ServicePhase {
         matches!(self, ServicePhase::Ready | ServicePhase::Unready)
     }
 
+    /// Unknown 不可启动：上一次停止未确认时旧实例可能仍在运行，本期只允许一个受管实例。
     pub fn can_start(self) -> bool {
-        matches!(
-            self,
-            ServicePhase::NotConfigured | ServicePhase::Stopped | ServicePhase::Unknown
-        )
+        matches!(self, ServicePhase::NotConfigured | ServicePhase::Stopped)
     }
 
     pub fn is_read_only(self) -> bool {
@@ -611,6 +609,18 @@ pub struct Settings {
     pub auto_update: bool,
     pub auto_delete_old: bool,
     pub default_profile_id: Option<u64>,
+    /// 用户删除过配置的已安装模型（运行配置路径的 source_key）。刷新模型列表时不再为它们
+    /// 自动生成配置；模型被卸载后自动遗忘，重新安装会再次生成。
+    #[serde(default)]
+    pub dismissed_sources: Vec<String>,
+}
+
+/// 新配置的默认监听端口：8080 起按序号递增，夹在合法端口范围内（不会溢出 u16）。
+pub fn default_port(offset: u64) -> String {
+    8080u64
+        .saturating_add(offset)
+        .min(u64::from(u16::MAX))
+        .to_string()
 }
 
 impl Default for Settings {
@@ -634,6 +644,7 @@ impl Settings {
             auto_update: true,
             auto_delete_old: true,
             default_profile_id: None,
+            dismissed_sources: Vec::new(),
         }
     }
 
@@ -911,7 +922,6 @@ pub struct DiscoveredModel {
     pub source_config: String,
     pub context_tokens: Option<u32>,
     pub aliases: String,
-    pub api_key: String,
     pub drafting: Drafting,
     pub images: bool,
     pub vision_gpu: bool,

@@ -11,31 +11,59 @@ use crate::model::{
 };
 use crate::storage;
 
+/// 额外启动参数不能覆盖应用管理的运行字段、实例归属或生命周期参数。
+/// 界面校验与写运行配置共用这一份名单，避免“保存通过、启动时被悄悄丢掉”。
 const RESERVED_ARGS: &[&str] = &[
-    "--port",
-    "--host",
-    "--parallel",
     "--max-context",
+    "--max-ctx",
+    "--ctx",
+    "--context",
     "--ctx-size",
+    "--ctx_size",
+    "--max_context",
+    "--max_ctx",
+    "--parallel",
+    "--alias",
+    "--aliases",
+    "--draft",
+    "--drafting",
+    "--host",
+    "--bind",
+    "--port",
     "--api-key",
     "--api-keys",
+    "--api_key",
+    "--api_keys",
     "--profile",
     "--die-with-pid",
+    "--owner-id",
+    "--if-owner-id",
+    "--instance-id",
+    "--if-instance-id",
+    "--owner_id",
+    "--instance_id",
+    "--model",
+    "--model-path",
+    "--backend",
+    "--quant",
+    "--quantization",
     "--shutdown-timeout",
+    "--log",
+    "--ready-file",
     "--pack",
     "--native",
     "--ple-gguf",
-    "--model",
-    "--model-path",
-    "--alias",
     "--vision",
     "--mmproj",
-    "--draft",
     "--draft-model",
     "--mtp",
-    "--log",
-    "--ready-file",
 ];
+
+/// 不区分大小写判断一个 `--flag` 是否为应用保留参数。
+pub fn is_reserved_arg(flag: &str) -> bool {
+    let flag = flag.trim().to_ascii_lowercase();
+    RESERVED_ARGS.contains(&flag.as_str())
+}
 
 /// Qwen4-35B-A3B 的训练上下文。上下文超过它时上游 setup 会写
 /// `--rope-scaling yarn --rope-scale <ctx / 262144>`，否则引擎启动时会警告
@@ -224,7 +252,6 @@ pub fn discovered_models(value: &Value) -> Vec<DiscoveredModel> {
             source_config,
             context_tokens,
             aliases: config_aliases(&config),
-            api_key: config_string(&config, "api_key"),
             drafting: config_drafting(&config),
             images: config_images(&config),
             vision_gpu: config_vision_gpu(&config),
@@ -450,9 +477,10 @@ pub fn profiles_from_models<'a>(
                 images: model.images,
                 vision_gpu: model.vision_gpu,
                 scope: Scope::Local,
-                port: (8080 + index as u16).to_string(),
-                api_key: model.api_key.clone(),
-                key_dirty: !model.api_key.trim().is_empty(),
+                port: crate::model::default_port(index as u64),
+                // 不从上游安装记录导出 Key（设计 §7.2）；Key 只由用户在本应用中设置。
+                api_key: String::new(),
+                key_dirty: false,
                 user_args: Vec::new(),
                 dirty: false,
                 missing: false,
@@ -713,7 +741,7 @@ pub fn write_run_config(profile: &Profile, models_root: Option<&Path>) -> Result
     let mut managed_user_args = Vec::new();
     for arg in &profile.user_args {
         let key = arg.key.trim();
-        if key.is_empty() || !key.starts_with("--") || RESERVED_ARGS.contains(&key) {
+        if key.is_empty() || !key.starts_with("--") || is_reserved_arg(key) {
             continue;
         }
         let mut group = vec![Value::from(key.to_owned())];
@@ -1214,7 +1242,7 @@ pub fn blank_profile(index: u64) -> Profile {
         images: true,
         vision_gpu: true,
         scope: Scope::Local,
-        port: (8080 + index as u16).to_string(),
+        port: crate::model::default_port(index),
         api_key: String::new(),
         key_dirty: false,
         user_args: Vec::new(),

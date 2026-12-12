@@ -208,30 +208,7 @@ fn sidebar(app: &App) -> Element<'_, Message> {
             Space::new().height(Length::Fixed(14.0)),
             nav,
             Space::new().height(Length::Fill),
-            components::divider(),
-            column![
-                row![
-                    dot(if app.cli.is_some() {
-                        theme::ACCENT
-                    } else {
-                        theme::SOFT
-                    }),
-                    text(lang.local_workstation())
-                        .size(11.5)
-                        .color(theme::MUTED)
-                ]
-                .spacing(7)
-                .align_y(Alignment::Center),
-                text(if app.cli.is_some() {
-                    format!("Windows x64 · Strata v{}", app.cli_short_version())
-                } else {
-                    "Windows x64".to_owned()
-                })
-                .size(10.0)
-                .font(crate::fonts::mono())
-                .color(theme::SOFT),
-            ]
-            .spacing(4),
+            runtime_card(app),
         ]
         .padding(Padding::from([20.0, 12.0]))
         .height(Length::Fill),
@@ -243,6 +220,46 @@ fn sidebar(app: &App) -> Element<'_, Message> {
         192.0
     }))
     .height(Length::Fill)
+    .into()
+}
+
+/// 侧栏底部的运行时卡片：状态栏已显示服务相位与当前页，这里只放 Strata 运行时本身的状态与版本。
+fn runtime_card(app: &App) -> Element<'_, Message> {
+    let lang = app.lang();
+    let (state, tone) = match app.cli_state {
+        crate::app::CliState::Ready => (lang.cli_healthy(), Tone::Success),
+        crate::app::CliState::Missing | crate::app::CliState::Error => {
+            (lang.cli_missing(), Tone::Danger)
+        }
+        crate::app::CliState::Checking => (lang.cli_checking(), Tone::Neutral),
+    };
+    let detail = if app.cli.is_some() {
+        format!("v{} · Windows x64", app.cli_short_version())
+    } else {
+        "Windows x64".to_owned()
+    };
+    container(
+        row![
+            components::status_dot(tone),
+            column![
+                text(format!("Strata {}", lang.cli_runtime_label()))
+                    .size(12.0)
+                    .font(crate::fonts::semibold())
+                    .color(theme::TEXT),
+                text(state).size(11.0).color(components::tone_color(tone)),
+                text(detail)
+                    .size(10.0)
+                    .font(crate::fonts::mono())
+                    .color(theme::SOFT),
+            ]
+            .spacing(2),
+        ]
+        .spacing(9)
+        .align_y(Alignment::Center),
+    )
+    .style(theme::readout)
+    .padding(Padding::from([9.0, 10.0]))
+    .width(Length::Fill)
     .into()
 }
 
@@ -598,11 +615,12 @@ fn connect_dialog(app: &App) -> Element<'_, Message> {
     dialog_card(lang.connect_title(), None, lang.action_close(), body.into())
 }
 
-fn confirm_lan_dialog(app: &App, profile: usize) -> Element<'_, Message> {
+fn confirm_lan_dialog(app: &App, profile: u64) -> Element<'_, Message> {
     let lang = app.lang();
     let has_token = app
         .profiles
-        .get(profile)
+        .iter()
+        .find(|p| p.id == profile)
         .map(|p| !p.api_key.trim().is_empty())
         .unwrap_or(false);
 

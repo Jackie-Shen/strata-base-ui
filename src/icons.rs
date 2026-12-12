@@ -107,6 +107,14 @@ icon!(
 );
 icon!(PLUS, r#"<path d="M12 5v14M5 12h14"/>"#);
 icon!(
+    ALERT,
+    r##"<path d="M12 3.8 2.8 19.6h18.4z"/><path d="M12 9.6v4.6"/><circle cx="12" cy="16.9" r=".9" fill="#9BADBA" stroke="none"/>"##
+);
+icon!(
+    INFO,
+    r##"<circle cx="12" cy="12" r="9"/><path d="M12 11v5.2"/><circle cx="12" cy="7.9" r=".9" fill="#9BADBA" stroke="none"/>"##
+);
+icon!(
     FOLDER,
     r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#
 );

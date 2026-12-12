@@ -22,10 +22,17 @@ use crate::tray;
 #[derive(Debug, Clone)]
 pub enum Dialog {
     Connect,
-    ConfirmLan { profile: usize },
-    RemoveArg { index: usize },
+    /// 待确认局域网启动的配置 id。
+    ConfirmLan {
+        profile: u64,
+    },
+    RemoveArg {
+        index: usize,
+    },
     RemoveProfile,
-    RemoveEngine { engine: String },
+    RemoveEngine {
+        engine: String,
+    },
     History,
     UpdatePlan,
     Download,
@@ -64,11 +71,15 @@ pub enum Message {
     ProfileSynced(Result<(), String>),
     ServiceAction,
     ToggleSelected,
-    StartConfirmed(usize),
+    StartConfirmed(u64),
     RestartService,
     UnloadModel,
     ServiceStarted {
-        profile: usize,
+        profile: u64,
+        result: Result<RuntimeInfo, String>,
+    },
+    ServiceRestarted {
+        profile: u64,
         result: Result<RuntimeInfo, String>,
     },
     ServiceStopped(Result<RuntimeInfo, String>),
@@ -135,7 +146,6 @@ pub enum Message {
     UpdateChecked(Result<serde_json::Value, String>),
     VerifyEngine(String),
     OperationDone(String, Result<serde_json::Value, String>),
-    UseEngine(String, bool),
     RollbackEngine(String),
     DeleteEngine(String),
     RequestRemoveEngine(String),
@@ -169,7 +179,8 @@ pub enum Message {
 enum StopAction {
     Pause,
     Unload,
-    SwitchTo(usize),
+    /// 停止后启动的配置 id。
+    SwitchTo(u64),
 }
 
 /// 右上角任务通知里由 `strata downloads` 回报的真实下载进度。
@@ -325,7 +336,8 @@ pub struct App {
     pub locale: Locale,
     pub scenario: Scenario,
     pub phase: ServicePhase,
-    pub service_profile: Option<usize>,
+    /// 运行中（或启动中）实例对应的配置 id；用 id 而不是列表下标，删除/重排配置后仍指向同一配置。
+    pub service_profile: Option<u64>,
     last_started_profile_id: Option<u64>,
     active_profile: Option<Profile>,
     pub uptime_secs: u64,
@@ -345,7 +357,8 @@ pub struct App {
     download_seq: u64,
     pub toast: Option<(String, Instant)>,
     demo_tick: u64,
-    pub pending_start: Option<usize>,
+    /// 暂停当前实例后要启动的配置 id。
+    pub pending_start: Option<u64>,
     pub state_dirty: bool,
     pub settings_dirty: bool,
     pub show_key: bool,
@@ -381,6 +394,7 @@ pub struct App {
     last_telemetry_poll: Option<Instant>,
     last_status_poll: Option<Instant>,
     last_download_poll: Option<Instant>,
+    last_ram_sample: Option<Instant>,
     pub last_telemetry_sample: Option<Instant>,
     pub window_visible: bool,
     /// 主窗口句柄；关闭确认里最小化到托盘时用它隐藏窗口。
@@ -462,8 +476,7 @@ fn apply_discovered(profile: &mut Profile, model: &DiscoveredModel) {
         profile.context = (tokens / 1024).max(1);
     }
     profile.aliases = model.aliases.clone();
-    profile.api_key = model.api_key.clone();
-    profile.key_dirty = true;
+    // API Key 只由用户在本应用设置，不从上游安装记录导出（设计 §7.2）；绑定模型时保留配置原有 Key。
     profile.drafting = model.drafting;
     profile.images = model.images;
     profile.vision_gpu = model.vision_gpu;
@@ -526,7 +539,9 @@ impl App {
         };
         let dialog = match dev_env("STRATA_DIALOG").as_deref() {
             Some("connect") => Some(Dialog::Connect),
-            Some("lan") => Some(Dialog::ConfirmLan { profile: 0 }),
+            Some("lan") => Some(Dialog::ConfirmLan {
+                profile: profiles.first().map(|profile| profile.id).unwrap_or(0),
+            }),
             Some("remove-profile") => Some(Dialog::RemoveProfile),
             Some("remove-arg") => Some(Dialog::RemoveArg { index: 0 }),
             Some("history") => Some(Dialog::History),
@@ -535,91 +550,17 @@ impl App {
         };
 
         let tray_active = tray::start();
-        let selected = 0;
-        let mut saved_profiles = profiles.clone();
-        for profile in &mut saved_profiles {
-            profile.dirty = false;
-        }
-
         let window_visible = !(tray_active && std::env::args().any(|arg| arg == "--tray"));
-        let mut app = Self {
+        let mut app = Self::assemble(
+            settings,
+            profiles,
             page,
             locale,
-            scenario: Scenario::Stopped,
-            phase: ServicePhase::Stopped,
-            service_profile: None,
-            last_started_profile_id: None,
-            active_profile: None,
-            uptime_secs: 0,
-            profiles,
-            saved_profiles,
-            selected,
-            metrics: Metrics::blank(),
-            chart_revision: 0,
-            local_hardware: hardware::LocalHardware::default(),
-            engines: Vec::new(),
-            settings,
-            logs: Vec::new(),
             dialog,
-            download: None,
-            download_control: None,
-            download_seq: 0,
-            toast: None,
-            demo_tick: 0,
-            pending_start: None,
-            state_dirty: false,
-            settings_dirty,
-            show_key: false,
-            connect_lan_ip: None,
-            last_update_info: None,
-            runtime_update_info: None,
-            engine_update: None,
-            cli: None,
-            cli_state: CliState::Checking,
-            cli_version: String::new(),
-            available_models: Vec::new(),
-            catalog: Vec::new(),
-            model_options: Default::default(),
-            service_api_url: None,
-            gateway: None,
-            gateway_pending: None,
-            gateway_seq: 0,
-            gateway_failed: None,
-            service_api_key: String::new(),
-            external_model: String::new(),
-            service_instance: String::new(),
-            service_owner: String::new(),
-            service_child_pid: None,
-            engine_version: String::new(),
-            telemetry_in_flight: false,
-            status_in_flight: false,
-            observation_generation: 0,
-            last_telemetry_poll: None,
-            last_status_poll: None,
-            last_download_poll: None,
-            last_telemetry_sample: None,
-            window_visible,
-            window_id: None,
-            telemetry_failures: 0,
-            external_probe_in_flight: false,
-            last_external_probe: Instant::now(),
             tray_active,
-            tray_retry_pending: false,
-            quitting: false,
-            last_update_check: None,
-            engine_busy: false,
-            checking_updates: false,
-            auto_check: false,
-            pending_portable_engine: None,
-            tasks: Vec::new(),
-            task_seq: 0,
-            start_task: None,
-            stop_task: None,
-            engine_task: None,
-            downloads_in_flight: false,
-            draft_check: None,
-            draft_check_seq: 0,
-        };
+            window_visible,
+            settings_dirty,
+        );
 
         // 低完整性目录（常见于安全软件解压出的程序）无法注册托盘图标。
         // 明确告知用户原因，避免窗口行为看起来像“托盘坏了”。
@@ -700,6 +641,103 @@ impl App {
             Message::LocalHardwareLoaded,
         );
         (app, Task::batch([probe, hardware]))
+    }
+
+    /// 只组装状态、不做任何 IO / 托盘 / 子进程副作用；`new` 与单元测试共用。
+    fn assemble(
+        settings: Settings,
+        profiles: Vec<Profile>,
+        page: Page,
+        locale: Locale,
+        dialog: Option<Dialog>,
+        tray_active: bool,
+        window_visible: bool,
+        settings_dirty: bool,
+    ) -> Self {
+        let selected = 0;
+        let mut saved_profiles = profiles.clone();
+        for profile in &mut saved_profiles {
+            profile.dirty = false;
+        }
+        Self {
+            page,
+            locale,
+            scenario: Scenario::Stopped,
+            phase: ServicePhase::Stopped,
+            service_profile: None,
+            last_started_profile_id: None,
+            active_profile: None,
+            uptime_secs: 0,
+            profiles,
+            saved_profiles,
+            selected,
+            metrics: Metrics::blank(),
+            chart_revision: 0,
+            local_hardware: hardware::LocalHardware::default(),
+            engines: Vec::new(),
+            settings,
+            logs: Vec::new(),
+            dialog,
+            download: None,
+            download_control: None,
+            download_seq: 0,
+            toast: None,
+            demo_tick: 0,
+            pending_start: None,
+            state_dirty: false,
+            settings_dirty,
+            show_key: false,
+            connect_lan_ip: None,
+            last_update_info: None,
+            runtime_update_info: None,
+            engine_update: None,
+            cli: None,
+            cli_state: CliState::Checking,
+            cli_version: String::new(),
+            available_models: Vec::new(),
+            catalog: Vec::new(),
+            model_options: Default::default(),
+            service_api_url: None,
+            gateway: None,
+            gateway_pending: None,
+            gateway_seq: 0,
+            gateway_failed: None,
+            service_api_key: String::new(),
+            external_model: String::new(),
+            service_instance: String::new(),
+            service_owner: String::new(),
+            service_child_pid: None,
+            engine_version: String::new(),
+            telemetry_in_flight: false,
+            status_in_flight: false,
+            observation_generation: 0,
+            last_telemetry_poll: None,
+            last_status_poll: None,
+            last_download_poll: None,
+            last_ram_sample: None,
+            last_telemetry_sample: None,
+            window_visible,
+            window_id: None,
+            telemetry_failures: 0,
+            external_probe_in_flight: false,
+            last_external_probe: Instant::now(),
+            tray_active,
+            tray_retry_pending: false,
+            quitting: false,
+            last_update_check: None,
+            engine_busy: false,
+            checking_updates: false,
+            auto_check: false,
+            pending_portable_engine: None,
+            tasks: Vec::new(),
+            task_seq: 0,
+            start_task: None,
+            stop_task: None,
+            engine_task: None,
+            downloads_in_flight: false,
+            draft_check: None,
+            draft_check_seq: 0,
+        }
     }
 
     pub fn lang(&self) -> Lang {
@@ -813,7 +851,38 @@ impl App {
     }
 
     pub fn running_profile(&self) -> Option<&Profile> {
-        self.service_profile.and_then(|i| self.profiles.get(i))
+        let id = self.service_profile?;
+        self.profiles.iter().find(|profile| profile.id == id)
+    }
+
+    fn profile_index(&self, id: u64) -> Option<usize> {
+        self.profiles.iter().position(|profile| profile.id == id)
+    }
+
+    /// 列表中第 `index` 个配置是否就是当前运行（就绪/未就绪）的实例。
+    pub fn is_running_index(&self, index: usize) -> bool {
+        self.phase.is_ready()
+            && self.service_profile.is_some()
+            && self.profiles.get(index).map(|profile| profile.id) == self.service_profile
+    }
+
+    /// 局域网暴露必须配置 API Token（设计 §5）；缺失时阻止启动并带用户去补。
+    fn block_lan_without_key(&mut self, index: usize) -> bool {
+        let Some(profile) = self.profiles.get(index) else {
+            return false;
+        };
+        if profile.scope != Scope::Lan || !profile.api_key.trim().is_empty() {
+            return false;
+        }
+        self.toast(self.lang().lan_requires_key());
+        self.log(
+            LogLevel::Warn,
+            "start blocked · LAN access needs an API token",
+        );
+        self.dialog = None;
+        self.selected = index;
+        self.page = Page::Models;
+        true
     }
 
     pub fn quick_start_profile(&self) -> Option<(usize, &Profile)> {
@@ -1935,16 +2004,34 @@ impl App {
             .filter_map(|profile| profile.source_config.as_deref())
             .map(service::source_key)
             .collect();
+        // 只记住仍已安装、且没有配置引用的被删模型；卸载或重新绑定后自动遗忘。
+        let installed_sources: HashSet<String> = models
+            .iter()
+            .map(|model| service::source_key(&model.source_config))
+            .collect();
+        let dismissed_before = self.settings.dismissed_sources.len();
+        self.settings
+            .dismissed_sources
+            .retain(|key| installed_sources.contains(key) && !existing.contains(key));
+        if self.settings.dismissed_sources.len() != dismissed_before {
+            self.settings_dirty = true;
+        }
+        let dismissed: HashSet<String> = self.settings.dismissed_sources.iter().cloned().collect();
+        let models: Vec<DiscoveredModel> = models;
+        let offered: Vec<&DiscoveredModel> = models
+            .iter()
+            .filter(|model| !dismissed.contains(&service::source_key(&model.source_config)))
+            .collect();
         // 仅替换首次启动的内置占位配置。多个用户配置可以引用同一个模型。
         let replace_placeholder = self.service_profile.is_none()
-            && !models.is_empty()
+            && !offered.is_empty()
             && self.profiles.len() == 1
             && self.profiles[0].cli_profile.is_empty()
             && !self.profiles[0].dirty
             && self.profiles[0].source_config.is_none()
             && self.profiles[0].local_path.is_none();
         if replace_placeholder {
-            self.profiles = service::profiles_from_models(&models);
+            self.profiles = service::profiles_from_models(offered.iter().copied());
         } else {
             let next_id = self
                 .profiles
@@ -1953,8 +2040,9 @@ impl App {
                 .max()
                 .unwrap_or(0);
             let mut added = 0u64;
-            let new_models: Vec<_> = models
+            let new_models: Vec<_> = offered
                 .iter()
+                .copied()
                 .filter(|model| {
                     !model.source_config.is_empty()
                         && existing.insert(service::source_key(&model.source_config))
@@ -1965,8 +2053,9 @@ impl App {
                 let mut profile = profile;
                 profile.id = next_id + added;
                 profile.name = format!("{}-{}", profile.name, profile.id);
-                profile.cli_profile = profile_id_for(&profile.name);
-                profile.port = 8080u16.saturating_add(profile.id as u16).to_string();
+                profile.cli_profile =
+                    self.unique_cli_profile(&profile_id_for(&profile.name), profile.id);
+                profile.port = crate::model::default_port(profile.id);
                 self.profiles.push(profile);
             }
         }
@@ -2218,10 +2307,15 @@ impl App {
     }
 
     fn begin_start(&mut self, index: usize) -> Task<Message> {
-        let profile = self.profiles.get(index);
-        let scope = profile.map(|p| p.scope).unwrap_or(Scope::Local);
-        if scope == Scope::Lan {
-            self.dialog = Some(Dialog::ConfirmLan { profile: index });
+        let Some(profile) = self.profiles.get(index) else {
+            return Task::none();
+        };
+        let (id, scope) = (profile.id, profile.scope);
+        if self.block_lan_without_key(index) {
+            return Task::none();
+        }
+        if scope == Scope::Lan && !(self.phase.is_ready() && self.service_profile == Some(id)) {
+            self.dialog = Some(Dialog::ConfirmLan { profile: id });
             return Task::none();
         }
         self.start_now(index)
@@ -2234,6 +2328,18 @@ impl App {
             return Task::none();
         }
         if matches!(self.phase, ServicePhase::Starting | ServicePhase::Stopping) {
+            return Task::none();
+        }
+        // 上一次停止未被确认：旧实例可能仍在运行，不能再起第二个实例。
+        if self.phase == ServicePhase::Unknown {
+            self.toast(self.lang().service_unknown_hint());
+            self.log(
+                LogLevel::Warn,
+                "start blocked · previous instance state unknown",
+            );
+            return Task::none();
+        }
+        if self.block_lan_without_key(index) {
             return Task::none();
         }
         let Some(cli) = self.cli.clone() else {
@@ -2266,11 +2372,12 @@ impl App {
             self.page = Page::Models;
             return Task::none();
         }
+        let profile_id = profile.id;
         if self.phase.is_ready() {
-            return if self.service_profile == Some(index) {
+            return if self.service_profile == Some(profile_id) {
                 Task::none()
             } else {
-                self.stop_now(StopAction::SwitchTo(index))
+                self.stop_now(StopAction::SwitchTo(profile_id))
             };
         }
 
@@ -2280,7 +2387,7 @@ impl App {
         self.start_task = Some(id);
 
         self.dialog = None;
-        self.service_profile = Some(index);
+        self.service_profile = Some(profile_id);
         self.active_profile = Some(profile.clone());
         self.phase = ServicePhase::Starting;
         self.scenario = Scenario::Loading;
@@ -2354,7 +2461,7 @@ impl App {
                 Ok(info)
             },
             move |result| Message::ServiceStarted {
-                profile: index,
+                profile: profile_id,
                 result,
             },
         );
@@ -2362,7 +2469,8 @@ impl App {
     }
 
     fn stop_now(&mut self, action: StopAction) -> Task<Message> {
-        if !self.phase.is_ready() {
+        // Unknown：上一次停止未确认，允许按同一身份再试一次。
+        if !(self.phase.is_ready() || self.phase == ServicePhase::Unknown) {
             return Task::none();
         }
         let profile = self.runtime_profile().cloned();
@@ -2381,25 +2489,7 @@ impl App {
             let owner = self.service_owner.clone();
             let instance = self.service_instance.clone();
             Task::perform(
-                async move {
-                    let value = cli
-                        .runtime_stop(
-                            &cli_profile,
-                            (!owner.is_empty()).then_some(owner.as_str()),
-                            (!instance.is_empty()).then_some(instance.as_str()),
-                            &options,
-                        )
-                        .await
-                        .map_err(|error| error.message)?;
-                    let info = service::parse_runtime(&value);
-                    if value.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
-                        && matches!(info.state.as_str(), "stopped" | "exited" | "not_running")
-                    {
-                        Ok(info)
-                    } else {
-                        Err(info.error.unwrap_or(info.state))
-                    }
-                },
+                async move { stop_owned(&cli, &cli_profile, owner, instance, &options).await },
                 Message::ServiceStopped,
             )
         };
@@ -2438,7 +2528,7 @@ impl App {
                 self.chart_revision = self.chart_revision.wrapping_add(1);
                 self.scenario = scenario;
                 self.phase = scenario.phase();
-                self.service_profile = Some(self.selected);
+                self.service_profile = Some(self.selected_profile().id);
                 self.active_profile = None;
                 if scenario == Scenario::Ready {
                     self.last_started_profile_id = Some(self.selected_profile().id);
@@ -2596,8 +2686,10 @@ impl App {
             }
 
             Message::ServiceAction => match self.phase {
-                ServicePhase::Ready | ServicePhase::Unready => self.stop_now(StopAction::Pause),
-                ServicePhase::Stopped | ServicePhase::NotConfigured | ServicePhase::Unknown => {
+                ServicePhase::Ready | ServicePhase::Unready | ServicePhase::Unknown => {
+                    self.stop_now(StopAction::Pause)
+                }
+                ServicePhase::Stopped | ServicePhase::NotConfigured => {
                     if let Some((index, _)) = self.quick_start_profile() {
                         self.begin_start(index)
                     } else {
@@ -2607,49 +2699,46 @@ impl App {
                 _ => Task::none(),
             },
             Message::ToggleSelected => {
-                if self.phase.is_ready() && self.service_profile == Some(self.selected) {
+                if self.is_running_index(self.selected) {
                     return self.stop_now(StopAction::Pause);
                 }
                 if matches!(
                     self.phase,
-                    ServicePhase::External | ServicePhase::Starting | ServicePhase::Stopping
+                    ServicePhase::External
+                        | ServicePhase::Starting
+                        | ServicePhase::Stopping
+                        | ServicePhase::Unknown
                 ) {
                     return Task::none();
                 }
                 self.bind_selected_if_needed();
                 self.begin_start(self.selected)
             }
-            Message::StartConfirmed(profile) => {
+            Message::StartConfirmed(profile_id) => {
                 self.dialog = None;
-                if self.phase.is_ready() {
-                    // 运行中确认的是“重启并切到局域网”：先采用新配置，避免再次弹窗。
-                    self.active_profile = self.profiles.get(profile).cloned();
-                    return self.update(Message::RestartService);
+                // 运行中确认另一个配置 = 切换：start_now 会先暂停当前实例再启动它。
+                match self.profile_index(profile_id) {
+                    Some(index) => self.start_now(index),
+                    None => Task::none(),
                 }
-                self.start_now(profile)
             }
             Message::RestartService => {
                 if !self.phase.is_ready() {
                     return Task::none();
                 }
-                let Some(index) = self.service_profile else {
+                let Some(profile_id) = self.service_profile else {
                     return Task::none();
                 };
-                // 从本机切到局域网暴露时，先确认范围（与首次启动同一约束）。
-                let was_lan = self
-                    .active_profile
-                    .as_ref()
-                    .is_some_and(|profile| profile.scope == Scope::Lan);
-                let wants_lan = self
-                    .profiles
-                    .get(index)
-                    .is_some_and(|profile| profile.scope == Scope::Lan);
-                if wants_lan && !was_lan {
-                    self.dialog = Some(Dialog::ConfirmLan { profile: index });
+                // 重启沿用本实例已生效的快照（设计 §7.3）：上游 `runtime restart` 重跑的是启动时
+                // 同步给 CLI 的 profile，网关端口/Key 也必须用同一份快照，不能混入未生效的草稿。
+                // 要应用新保存的配置，请暂停后重新启动。
+                let Some(profile) = self.runtime_profile().cloned() else {
+                    return Task::none();
+                };
+                let cli = self.cli.clone();
+                if cli.is_none() && !self.demo_mode() {
                     return Task::none();
                 }
-                // 重启后按当前保存的配置运行（端口、Key 等），而不是启动时的快照。
-                self.active_profile = self.profiles.get(index).cloned();
                 self.phase = ServicePhase::Starting;
                 self.scenario = Scenario::Loading;
                 self.reset_metrics();
@@ -2657,22 +2746,11 @@ impl App {
                 self.uptime_secs = 0;
                 self.gateway_failed = None;
                 self.log(LogLevel::Info, "restart requested · owned instance");
-                if self.demo_mode() {
-                    let detail = self
-                        .profiles
-                        .get(index)
-                        .map(|profile| profile.name.clone())
-                        .unwrap_or_default();
+                let Some(cli) = cli else {
                     let title = self.lang().task_restart();
-                    let id = self.begin_task(title, detail);
+                    let id = self.begin_task(title, profile.name.clone());
                     self.start_task = Some(id);
                     return self.service_task(ServicePhase::Ready, 900);
-                }
-                let Some(cli) = self.cli.clone() else {
-                    return Task::none();
-                };
-                let Some(profile) = self.runtime_profile().cloned() else {
-                    return Task::none();
                 };
                 let title = self.lang().task_restart();
                 let id = self.begin_task(title, format!("{} · {}", profile.name, profile.model));
@@ -2686,11 +2764,25 @@ impl App {
                 let instance = self.service_instance.clone();
                 Task::perform(
                     async move {
+                        let (owner, instance) = match resolve_identity(
+                            &cli,
+                            &profile.cli_profile,
+                            owner,
+                            instance,
+                            &options,
+                        )
+                        .await?
+                        {
+                            Identity::Owned { owner, instance } => (owner, instance),
+                            Identity::NotRunning(_) => {
+                                return Err("实例已不在运行，未执行重启".to_owned());
+                            }
+                        };
                         let value = cli
                             .runtime_restart(
                                 &profile.cli_profile,
-                                (!owner.is_empty()).then_some(owner.as_str()),
-                                (!instance.is_empty()).then_some(instance.as_str()),
+                                Some(owner.as_str()),
+                                Some(instance.as_str()),
                                 &options,
                             )
                             .await
@@ -2720,12 +2812,30 @@ impl App {
                         }
                         Ok(info)
                     },
-                    move |result| Message::ServiceStarted {
-                        profile: index,
+                    move |result| Message::ServiceRestarted {
+                        profile: profile_id,
                         result,
                     },
                 )
             }
+            Message::ServiceRestarted { profile, result } => match result {
+                Ok(info) => self.update(Message::ServiceStarted {
+                    profile,
+                    result: Ok(info),
+                }),
+                Err(error) => {
+                    // 重启失败时旧实例可能仍在运行（身份校验未过即未动它）：保留身份并转为
+                    // Unknown，立即重新查询状态，不把它当成已停止，也不允许再起第二个实例。
+                    let id = self.start_task.take();
+                    self.finish_task(id);
+                    self.phase = ServicePhase::Unknown;
+                    self.scenario = Scenario::Stopped;
+                    self.stop_gateway();
+                    self.toast(error.clone());
+                    self.log(LogLevel::Error, format!("restart failed · {error}"));
+                    self.poll_service_status(true)
+                }
+            },
             Message::UnloadModel => self.stop_now(StopAction::Unload),
             Message::ServiceStarted { profile, result } => {
                 let id = self.start_task.take();
@@ -2733,8 +2843,7 @@ impl App {
                 match result {
                     Ok(info) => {
                         self.service_profile = Some(profile);
-                        self.last_started_profile_id =
-                            self.profiles.get(profile).map(|item| item.id);
+                        self.last_started_profile_id = Some(profile);
                         let model_ready = info.model_state == "ready" || info.generation_ready;
                         self.phase = if info.state == "starting" {
                             ServicePhase::Starting
@@ -2813,10 +2922,13 @@ impl App {
                         self.reset_metrics();
                         self.toast(self.lang().toast_stopped());
                         self.log(LogLevel::Info, "service stopped · port released");
-                        if let Some(index) = self.pending_start.take() {
-                            self.start_now(index)
-                        } else {
-                            Task::none()
+                        match self
+                            .pending_start
+                            .take()
+                            .and_then(|id| self.profile_index(id))
+                        {
+                            Some(index) => self.start_now(index),
+                            None => Task::none(),
                         }
                     }
                     Err(error) => {
@@ -2825,7 +2937,7 @@ impl App {
                         self.stop_gateway();
                         self.log(LogLevel::Warn, format!("stop failed · {error}"));
                         self.toast(format!("{}: {error}", self.lang().toast_stop_failed()));
-                        Task::none()
+                        self.poll_service_status(true)
                     }
                 }
             }
@@ -2874,12 +2986,11 @@ impl App {
                             if info.child_pid > 0 {
                                 self.service_child_pid = Some(info.child_pid as u32);
                             }
-                        } else if matches!(
-                            info.state.as_str(),
-                            "stopped" | "exited" | "not_running"
-                        ) {
+                        } else if stopped_state(&info.state) {
                             self.phase = ServicePhase::Stopped;
                             self.scenario = Scenario::Stopped;
+                            self.service_profile = None;
+                            self.pending_start = None;
                             self.service_api_url = None;
                             self.service_api_key.clear();
                             self.service_instance.clear();
@@ -3061,8 +3172,10 @@ impl App {
                 profile.id = id;
                 profile.name = name.clone();
                 profile.dirty = true;
-                profile.port = (8080 + id as u16).to_string();
-                profile.cli_profile = profile_id_for(&name);
+                profile.port = crate::model::default_port(id);
+                profile.cli_profile = self.unique_cli_profile(&profile_id_for(&name), id);
+                // 复制来的 Key 要按新配置的凭据名重新写入 Credential Manager，否则重启后丢失。
+                profile.key_dirty = !profile.api_key.trim().is_empty();
                 self.profiles.push(profile);
                 self.selected = self.profiles.len() - 1;
                 self.state_dirty = true;
@@ -3071,7 +3184,7 @@ impl App {
                 self.start_draft_check()
             }
             Message::SaveProfile => {
-                if self.pending_start == Some(self.selected) {
+                if self.pending_start == Some(self.selected_profile().id) {
                     self.toast(self.lang().service_stopping());
                     return Task::none();
                 }
@@ -3100,6 +3213,10 @@ impl App {
                     self.toast("并发请求必须是 1–16 的整数");
                     return Task::none();
                 }
+                if profile.scope == Scope::Lan && profile.api_key.trim().is_empty() {
+                    self.toast(self.lang().lan_requires_key());
+                    return Task::none();
+                }
                 let mut seen = HashSet::new();
                 let invalid_args = profile.user_args.iter().any(|arg| {
                     let key = arg.key.trim();
@@ -3107,7 +3224,7 @@ impl App {
                         return !arg.value.trim().is_empty();
                     }
                     !valid_extra_flag(key)
-                        || RESERVED_EXTRA_FLAGS.contains(&key.to_ascii_lowercase().as_str())
+                        || service::is_reserved_arg(key)
                         || !seen.insert(key.to_ascii_lowercase())
                 });
                 if invalid_args {
@@ -3180,7 +3297,7 @@ impl App {
                 self.start_draft_check()
             }
             Message::RequestRemoveProfile => {
-                let running = self.service_profile == Some(self.selected) && self.phase.is_ready();
+                let running = self.is_running_index(self.selected);
                 if matches!(self.phase, ServicePhase::Starting | ServicePhase::Stopping) {
                     self.toast(self.lang().delete_profile_busy());
                 } else if running {
@@ -3193,8 +3310,10 @@ impl App {
                 Task::none()
             }
             Message::ConfirmRemoveProfile => {
+                let selected_id = self.selected_profile().id;
                 if matches!(self.phase, ServicePhase::Starting | ServicePhase::Stopping)
-                    || (self.service_profile == Some(self.selected) && self.phase.is_ready())
+                    || self.is_running_index(self.selected)
+                    || self.pending_start == Some(selected_id)
                 {
                     self.dialog = None;
                     self.toast(self.lang().delete_profile_busy());
@@ -3204,24 +3323,22 @@ impl App {
                     let removed_index = self.selected;
                     let removed = self.profiles.remove(removed_index);
                     storage::remove_cli_profile(&removed.cli_profile, removed.id);
+                    if let Some(source) = removed.source_config.as_deref() {
+                        dismiss_source(
+                            &mut self.settings.dismissed_sources,
+                            &self.profiles,
+                            source,
+                        );
+                    }
                     if self.settings.default_profile_id == Some(removed.id) {
                         self.settings.default_profile_id = None;
                     }
                     if self.last_started_profile_id == Some(removed.id) {
                         self.last_started_profile_id = None;
                     }
-                    if let Some(active) = self.service_profile {
-                        if active == removed_index {
-                            self.service_profile = None;
-                        } else if active > removed_index {
-                            self.service_profile = Some(active - 1);
-                        }
+                    if self.service_profile == Some(removed.id) {
+                        self.service_profile = None;
                     }
-                    self.pending_start = match self.pending_start {
-                        Some(index) if index == removed_index => None,
-                        Some(index) if index > removed_index => Some(index - 1),
-                        other => other,
-                    };
                     self.selected = self.selected.min(self.profiles.len() - 1);
                     self.state_dirty = true;
                     self.persist();
@@ -3826,32 +3943,10 @@ impl App {
                 }
                 Task::none()
             }
-            Message::UseEngine(engine, shared) => {
+            Message::RollbackEngine(engine) => {
                 if self.engine_busy {
                     return Task::none();
                 }
-                self.dialog = None;
-                let Some(cli) = self.cli.clone() else {
-                    self.toast("未找到 Strata 运行时");
-                    return Task::none();
-                };
-                let options = self.long_options();
-                self.engine_busy = true;
-                let label = engine.clone();
-                let title = self.lang().task_switch_engine();
-                self.engine_task = Some(self.begin_task(title, label.clone()));
-                self.log(LogLevel::Info, format!("switch engine · {engine}"));
-                Task::perform(
-                    async move {
-                        let _ = shared;
-                        cli.components_use(&engine, &options)
-                            .await
-                            .map_err(|error| error.message)
-                    },
-                    move |result| Message::OperationDone(format!("切换引擎 {label}"), result),
-                )
-            }
-            Message::RollbackEngine(engine) => {
                 self.dialog = None;
                 let Some(cli) = self.cli.clone() else {
                     self.toast("未找到 Strata 运行时");
@@ -3965,7 +4060,9 @@ impl App {
                 let locale = self.locale;
                 let actual_autostart = platform::autostart_enabled();
                 let size = (self.settings.window_width, self.settings.window_height);
+                let dismissed = std::mem::take(&mut self.settings.dismissed_sources);
                 self.settings = Settings::defaults();
+                self.settings.dismissed_sources = dismissed;
                 (self.settings.window_width, self.settings.window_height) = size;
                 self.settings.locale = locale;
                 self.settings.autostart = actual_autostart;
@@ -4044,19 +4141,12 @@ impl App {
                 }
             }
             Message::WindowClose(id) => {
-                // 记下主窗口句柄；点击关闭即视为要结束本次工作，先停掉后台下载，
-                // 再由弹窗决定是缩到托盘还是退出。
+                // 记下主窗口句柄，由弹窗决定是缩到托盘还是退出。后台下载在这里不停：
+                // 缩到托盘或取消关闭时继续下载（设计 §8），真正退出时由 RequestQuit 结束下载进程树。
                 self.window_id = Some(id);
                 if self.quitting {
                     // 已经在停止服务退出，别再弹一次确认框。
                     return Task::none();
-                }
-                if self
-                    .download
-                    .as_ref()
-                    .is_some_and(|job| job.state == DownloadState::Running)
-                {
-                    let _ = self.cancel_download();
                 }
                 // 关闭一定先询问，绝不静默退出。托盘之前没起来时再补启动一次，
                 // 成功后弹窗里才会出现“最小化到托盘”。
@@ -4116,23 +4206,27 @@ impl App {
                 if let Some(control) = &self.download_control {
                     control.stop();
                 }
-                if self.cli.is_some() && self.phase.is_ready() {
+                if self.cli.is_some()
+                    && (self.phase.is_ready() || self.phase == ServicePhase::Unknown)
+                {
                     self.log(LogLevel::Info, "quit requested · stopping owned instance");
                     self.phase = ServicePhase::Stopping;
                     if let Some(cli) = self.cli.clone() {
-                        if let Some(profile) = self.running_profile().cloned() {
+                        if let Some(profile) = self.runtime_profile().cloned() {
                             let options = self.run_options();
                             let owner = self.service_owner.clone();
                             let instance = self.service_instance.clone();
                             return Task::perform(
                                 async move {
-                                    // 退出不能被 CLI 卡住：最多等 6 秒，然后无论如何关掉界面。
+                                    // 退出不能被 CLI 卡住：最多等 6 秒，然后无论如何关掉界面
+                                    // （实例以 --die-with-pid 启动，会随本进程结束而回收）。
                                     let _ = tokio::time::timeout(
                                         Duration::from_secs(6),
-                                        cli.runtime_stop(
+                                        stop_owned(
+                                            &cli,
                                             &profile.cli_profile,
-                                            (!owner.is_empty()).then_some(owner.as_str()),
-                                            (!instance.is_empty()).then_some(instance.as_str()),
+                                            owner,
+                                            instance,
                                             &options,
                                         ),
                                     )
@@ -4225,9 +4319,14 @@ impl App {
 
     fn on_tick(&mut self) -> Task<Message> {
         let overview_visible = self.window_visible && self.page == Page::Overview;
+        // 下载时 tick 为 40 ms；系统内存读数每秒刷新一次就够。
         if overview_visible
             && !self.phase.is_ready()
-            && let Some((used, total)) = hardware::ram_usage()
+            && poll_due(self.last_ram_sample, 1)
+            && let Some((used, total)) = {
+                self.last_ram_sample = Some(Instant::now());
+                hardware::ram_usage()
+            }
         {
             self.metrics.ram_used = used;
             self.metrics.ram_total = total;
@@ -4243,13 +4342,27 @@ impl App {
         {
             self.toast = None;
         }
-        // 设置项只写一个小 JSON；配置草稿与凭据留到显式保存/退出时再写，避免输入时反复阻塞。
+        let mut tasks = Vec::new();
+        // 设置项只写一个小 JSON，但也不在界面线程上做文件 IO：交给阻塞线程池，按序号丢弃旧快照。
+        // 配置草稿与凭据留到显式保存/退出时再写，避免输入时反复阻塞。
         if self.settings_dirty {
-            storage::save_settings(&self.settings);
             self.settings_dirty = false;
+            let settings = self.settings.clone();
+            let generation = storage::settings_generation();
+            tasks.push(
+                Task::perform(
+                    async move {
+                        let _ = tokio::task::spawn_blocking(move || {
+                            storage::save_settings_at(&settings, generation)
+                        })
+                        .await;
+                    },
+                    |()| (),
+                )
+                .discard(),
+            );
         }
 
-        let mut tasks = Vec::new();
         // 有下载类任务时低频查询 Strata 的下载队列，拿到真实字节数、速度与剩余时间。
         let download_task = self
             .start_task
@@ -4306,11 +4419,16 @@ impl App {
 
     fn poll_service_status(&mut self, immediate: bool) -> Task<Message> {
         let starting = self.phase == ServicePhase::Starting;
-        let period = if starting { 2 } else { 10 };
+        let unknown = self.phase == ServicePhase::Unknown;
+        let period = if starting {
+            2
+        } else if unknown {
+            5
+        } else {
+            10
+        };
         if self.status_in_flight
-            || !(starting
-                || self.phase.is_ready()
-                || (immediate && self.phase == ServicePhase::Unknown))
+            || !(starting || unknown || self.phase.is_ready())
             || !(immediate || poll_due(self.last_status_poll, period))
         {
             return Task::none();
@@ -4423,6 +4541,93 @@ impl App {
 
     pub fn view(&self) -> iced::Element<'_, Message> {
         crate::ui::view(self)
+    }
+}
+
+/// 删除配置后记住它引用的模型来源，避免下次刷新模型列表时又自动生成同一个配置。
+/// 仍有其他配置引用同一来源时不记（那些配置本身就占着这个来源）。
+fn dismiss_source(dismissed: &mut Vec<String>, remaining: &[Profile], source: &str) {
+    let key = service::source_key(source);
+    let referenced = remaining
+        .iter()
+        .filter_map(|profile| profile.source_config.as_deref())
+        .any(|other| service::source_key(other) == key);
+    if !referenced && !dismissed.contains(&key) {
+        dismissed.push(key);
+    }
+}
+
+/// 变更命令前确认到的实例身份。
+enum Identity {
+    Owned {
+        owner: String,
+        instance: String,
+    },
+    /// 运行时报告实例已不在运行，无需（也不能）再发停止/重启。
+    NotRunning(RuntimeInfo),
+}
+
+fn stopped_state(state: &str) -> bool {
+    matches!(state, "stopped" | "exited" | "not_running")
+}
+
+/// 停止/重启必须带服务端原子身份前置条件（设计 §7.3）。缺少 owner/instance 时先从运行时
+/// 状态读回；仍然缺失就拒绝，绝不发出不带 `--if-owner-id/--if-instance-id` 的变更命令。
+async fn resolve_identity(
+    cli: &Cli,
+    profile: &str,
+    owner: String,
+    instance: String,
+    options: &RunOptions,
+) -> Result<Identity, String> {
+    if !owner.trim().is_empty() && !instance.trim().is_empty() {
+        return Ok(Identity::Owned { owner, instance });
+    }
+    let status = cli
+        .runtime_status(profile, options)
+        .await
+        .map_err(|error| error.message)?;
+    let info = service::parse_runtime(&status);
+    if info.error.is_none() && stopped_state(&info.state) {
+        return Ok(Identity::NotRunning(info));
+    }
+    if !info.owner_id.is_empty() && !info.instance_id.is_empty() {
+        return Ok(Identity::Owned {
+            owner: info.owner_id,
+            instance: info.instance_id,
+        });
+    }
+    Err("无法确认实例身份（缺少 owner/instance id），为避免误停其他实例未执行操作".to_owned())
+}
+
+/// 按已确认身份停止自有实例；实例已经不在运行也视为停止成功。
+async fn stop_owned(
+    cli: &Cli,
+    profile: &str,
+    owner: String,
+    instance: String,
+    options: &RunOptions,
+) -> Result<RuntimeInfo, String> {
+    let (owner, instance) = match resolve_identity(cli, profile, owner, instance, options).await? {
+        Identity::Owned { owner, instance } => (owner, instance),
+        Identity::NotRunning(info) => return Ok(info),
+    };
+    let value = cli
+        .runtime_stop(
+            profile,
+            Some(owner.as_str()),
+            Some(instance.as_str()),
+            options,
+        )
+        .await
+        .map_err(|error| error.message)?;
+    let info = service::parse_runtime(&value);
+    if value.get("ok").and_then(serde_json::Value::as_bool) == Some(true)
+        && stopped_state(&info.state)
+    {
+        Ok(info)
+    } else {
+        Err(info.error.unwrap_or(info.state))
     }
 }
 
@@ -5043,52 +5248,6 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// 额外启动参数不能覆盖应用管理的运行字段、实例归属或生命周期参数。
-const RESERVED_EXTRA_FLAGS: &[&str] = &[
-    "--max-context",
-    "--max-ctx",
-    "--ctx",
-    "--context",
-    "--ctx-size",
-    "--ctx_size",
-    "--max_context",
-    "--max_ctx",
-    "--parallel",
-    "--alias",
-    "--aliases",
-    "--draft",
-    "--drafting",
-    "--host",
-    "--bind",
-    "--port",
-    "--api-key",
-    "--api-keys",
-    "--api_key",
-    "--api_keys",
-    "--profile",
-    "--die-with-pid",
-    "--owner-id",
-    "--if-owner-id",
-    "--instance-id",
-    "--if-instance-id",
-    "--owner_id",
-    "--instance_id",
-    "--model",
-    "--model-path",
-    "--backend",
-    "--quant",
-    "--quantization",
-    "--shutdown-timeout",
-    "--log",
-    "--ready-file",
-    "--pack",
-    "--native",
-    "--ple-gguf",
-    "--mmproj",
-    "--draft-model",
-    "--mtp",
-];
-
 fn valid_extra_flag(flag: &str) -> bool {
     let Some(rest) = flag.strip_prefix("--") else {
         return false;
@@ -5252,7 +5411,6 @@ mod tests {
             source_config: "run.json".to_owned(),
             context_tokens: Some(524_288),
             aliases: "qwen4-35b".to_owned(),
-            api_key: String::new(),
             drafting: Drafting::DFlash,
             images: true,
             vision_gpu: true,
@@ -5353,5 +5511,200 @@ mod tests {
         assert!(!text.contains("MTP draft layer"));
         assert!(!text.contains("64 tensors"));
         assert!(!text.contains("[ok]"));
+    }
+
+    fn bound(id: u64, scope: Scope, port: &str) -> Profile {
+        let mut profile = service::blank_profile(id);
+        profile.name = format!("p{id}");
+        profile.model = "M".to_owned();
+        profile.scope = scope;
+        profile.port = port.to_owned();
+        profile.source_config = Some(format!("run-{id}.json"));
+        profile.cli_profile = format!("cli-{id}");
+        profile.drafting = Drafting::Off;
+        profile.missing = false;
+        profile
+    }
+
+    /// 只组装状态的测试实例：不起托盘、不读写真实配置；带一个不会被执行的假 CLI。
+    fn test_app(profiles: Vec<Profile>) -> App {
+        let mut app = App::assemble(
+            Settings::defaults(),
+            profiles,
+            Page::Models,
+            Locale::Zh,
+            None,
+            false,
+            true,
+            false,
+        );
+        app.cli = Some(Cli {
+            root: PathBuf::from("."),
+            program: PathBuf::from("strata-test-missing.exe"),
+            script: None,
+            launcher: PathBuf::from("strata-test-missing.exe"),
+            version: "strata 0.0.0".to_owned(),
+        });
+        app.cli_state = CliState::Ready;
+        app
+    }
+
+    fn running(app: &mut App, index: usize) {
+        app.phase = ServicePhase::Ready;
+        app.service_profile = Some(app.profiles[index].id);
+        app.active_profile = Some(app.profiles[index].clone());
+        app.service_owner = "0".repeat(32);
+        app.service_instance = "1".repeat(32);
+    }
+
+    fn model(id: &str, source: &str) -> DiscoveredModel {
+        DiscoveredModel {
+            id: id.to_owned(),
+            name: id.to_owned(),
+            source_config: source.to_owned(),
+            context_tokens: None,
+            aliases: String::new(),
+            drafting: Drafting::Off,
+            images: false,
+            vision_gpu: true,
+            model_id: id.to_owned(),
+            engine_component: String::new(),
+            custom: false,
+            base_family: String::new(),
+            base_model: String::new(),
+            custom_bytes: None,
+        }
+    }
+
+    #[test]
+    fn confirming_lan_profile_while_another_runs_switches_to_it() {
+        let mut lan = bound(2, Scope::Lan, "8082");
+        lan.api_key = "secret".to_owned();
+        let mut app = test_app(vec![bound(1, Scope::Local, "8081"), lan]);
+        running(&mut app, 0);
+
+        let _ = app.update(Message::StartConfirmed(2));
+
+        // 先暂停当前实例，再启动所确认的局域网配置；而不是重启原来的配置。
+        assert_eq!(app.phase, ServicePhase::Stopping);
+        assert_eq!(app.pending_start, Some(2));
+    }
+
+    #[test]
+    fn restart_keeps_the_running_snapshot_instead_of_unsaved_edits() {
+        let mut app = test_app(vec![bound(1, Scope::Local, "8081")]);
+        running(&mut app, 0);
+        app.profiles[0].port = "9999".to_owned();
+        app.profiles[0].scope = Scope::Lan;
+        app.profiles[0].dirty = true;
+
+        let _ = app.update(Message::RestartService);
+
+        assert_eq!(app.phase, ServicePhase::Starting);
+        let snapshot = app.runtime_profile().expect("snapshot");
+        assert_eq!(snapshot.port, "8081");
+        assert_eq!(snapshot.scope, Scope::Local);
+        assert_eq!(app.gateway_endpoint(), Some(("127.0.0.1".to_owned(), 8081)));
+    }
+
+    #[test]
+    fn unknown_state_blocks_a_second_instance_but_allows_retrying_stop() {
+        let mut app = test_app(vec![
+            bound(1, Scope::Local, "8081"),
+            bound(2, Scope::Local, "8082"),
+        ]);
+        running(&mut app, 0);
+        app.phase = ServicePhase::Unknown;
+        app.selected = 1;
+
+        let _ = app.update(Message::ToggleSelected);
+        assert_eq!(app.phase, ServicePhase::Unknown);
+        let _ = app.start_now(1);
+        assert_eq!(app.phase, ServicePhase::Unknown);
+        assert!(!ServicePhase::Unknown.can_start());
+
+        let _ = app.update(Message::ServiceAction);
+        assert_eq!(app.phase, ServicePhase::Stopping);
+    }
+
+    #[test]
+    fn lan_start_without_token_is_blocked() {
+        let mut app = test_app(vec![
+            bound(1, Scope::Local, "8081"),
+            bound(2, Scope::Lan, "8082"),
+        ]);
+        app.page = Page::Overview;
+
+        let _ = app.begin_start(1);
+
+        assert!(app.dialog.is_none());
+        assert_eq!(app.phase, ServicePhase::Stopped);
+        assert_eq!(app.page, Page::Models);
+        assert_eq!(app.selected, 1);
+    }
+
+    #[test]
+    fn new_profile_rewrites_copied_key_under_a_unique_name() {
+        let mut source = bound(1, Scope::Local, "8081");
+        source.api_key = "secret".to_owned();
+        let mut squatter = bound(2, Scope::Local, "8082");
+        squatter.cli_profile = "profile-3".to_owned();
+        let mut app = test_app(vec![source, squatter]);
+
+        let _ = app.update(Message::NewProfile);
+
+        let created = app.profiles.last().expect("new profile");
+        assert_eq!(created.id, 3);
+        assert!(
+            created.key_dirty,
+            "copied key must be written to Credential Manager"
+        );
+        assert_ne!(created.cli_profile, "profile-3");
+        assert_eq!(crate::model::default_port(u64::MAX), "65535");
+    }
+
+    #[test]
+    fn removed_profiles_are_not_recreated_on_model_refresh() {
+        let mut app = test_app(vec![bound(1, Scope::Local, "8081")]);
+        app.profiles[0].source_config = Some("a.json".to_owned());
+        dismiss_source(&mut app.settings.dismissed_sources, &app.profiles, "B.JSON");
+        // 仍有配置引用的来源不记为已删除。
+        dismiss_source(&mut app.settings.dismissed_sources, &app.profiles, "a.json");
+        assert_eq!(
+            app.settings.dismissed_sources,
+            vec![service::source_key("b.json")]
+        );
+
+        app.apply_models(vec![model("a", "a.json"), model("b", "b.json")]);
+        assert_eq!(app.profiles.len(), 1);
+
+        // 模型卸载后遗忘；重新安装会再次生成配置。
+        app.apply_models(vec![model("a", "a.json")]);
+        assert!(app.settings.dismissed_sources.is_empty());
+        app.apply_models(vec![model("a", "a.json"), model("b", "b.json")]);
+        assert_eq!(app.profiles.len(), 2);
+    }
+
+    #[test]
+    fn removing_a_profile_keeps_the_running_profile_by_id() {
+        let mut app = test_app(vec![
+            bound(1, Scope::Local, "8081"),
+            bound(2, Scope::Local, "8082"),
+            bound(3, Scope::Local, "8083"),
+        ]);
+        running(&mut app, 2);
+        app.profiles.remove(0);
+        assert_eq!(app.running_profile().map(|profile| profile.id), Some(3));
+        assert!(app.is_running_index(1));
+        assert!(!app.is_running_index(0));
+    }
+
+    #[test]
+    fn reserved_flags_are_shared_and_case_insensitive() {
+        assert!(service::is_reserved_arg("--vision"));
+        assert!(service::is_reserved_arg("--PORT"));
+        assert!(!service::is_reserved_arg("--temp"));
+        assert!(stopped_state("not_running"));
+        assert!(!stopped_state("ready"));
     }
 }
