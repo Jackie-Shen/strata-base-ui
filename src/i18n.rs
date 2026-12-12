@@ -362,7 +362,7 @@ strings! {
     lan_scope: "暴露范围" / "Exposure",
     lan_token_ok: "0.0.0.0 · Token ✓" / "0.0.0.0 · Token ✓",
     lan_token_none: "0.0.0.0 · 无 Token" / "0.0.0.0 · No token",
-    lan_requires_key: "局域网访问必须设置 API Token，请在配置中填写并保存" / "LAN access needs an API token; set one in the profile and save it",
+
     confirm_start: "确认并启动" / "Confirm and start",
     remove_arg_title: "删除额外参数" / "Remove argument",
     remove_arg_body: "确定删除这一行启动参数吗？保存后将在下次启动生效。" / "Remove this launch argument? It applies after saving and on the next start.",

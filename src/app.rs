@@ -866,25 +866,6 @@ impl App {
             && self.profiles.get(index).map(|profile| profile.id) == self.service_profile
     }
 
-    /// 局域网暴露必须配置 API Token（设计 §5）；缺失时阻止启动并带用户去补。
-    fn block_lan_without_key(&mut self, index: usize) -> bool {
-        let Some(profile) = self.profiles.get(index) else {
-            return false;
-        };
-        if profile.scope != Scope::Lan || !profile.api_key.trim().is_empty() {
-            return false;
-        }
-        self.toast(self.lang().lan_requires_key());
-        self.log(
-            LogLevel::Warn,
-            "start blocked · LAN access needs an API token",
-        );
-        self.dialog = None;
-        self.selected = index;
-        self.page = Page::Models;
-        true
-    }
-
     pub fn quick_start_profile(&self) -> Option<(usize, &Profile)> {
         [
             self.last_started_profile_id,
@@ -2311,9 +2292,6 @@ impl App {
             return Task::none();
         };
         let (id, scope) = (profile.id, profile.scope);
-        if self.block_lan_without_key(index) {
-            return Task::none();
-        }
         if scope == Scope::Lan && !(self.phase.is_ready() && self.service_profile == Some(id)) {
             self.dialog = Some(Dialog::ConfirmLan { profile: id });
             return Task::none();
@@ -2337,9 +2315,6 @@ impl App {
                 LogLevel::Warn,
                 "start blocked · previous instance state unknown",
             );
-            return Task::none();
-        }
-        if self.block_lan_without_key(index) {
             return Task::none();
         }
         let Some(cli) = self.cli.clone() else {
@@ -3211,10 +3186,6 @@ impl App {
                     .unwrap_or(false);
                 if !parallel_ok {
                     self.toast("并发请求必须是 1–16 的整数");
-                    return Task::none();
-                }
-                if profile.scope == Scope::Lan && profile.api_key.trim().is_empty() {
-                    self.toast(self.lang().lan_requires_key());
                     return Task::none();
                 }
                 let mut seen = HashSet::new();
@@ -5578,8 +5549,7 @@ mod tests {
 
     #[test]
     fn confirming_lan_profile_while_another_runs_switches_to_it() {
-        let mut lan = bound(2, Scope::Lan, "8082");
-        lan.api_key = "secret".to_owned();
+        let lan = bound(2, Scope::Lan, "8082");
         let mut app = test_app(vec![bound(1, Scope::Local, "8081"), lan]);
         running(&mut app, 0);
 
@@ -5628,7 +5598,7 @@ mod tests {
     }
 
     #[test]
-    fn lan_start_without_token_is_blocked() {
+    fn lan_start_without_token_asks_for_confirmation() {
         let mut app = test_app(vec![
             bound(1, Scope::Local, "8081"),
             bound(2, Scope::Lan, "8082"),
@@ -5637,10 +5607,13 @@ mod tests {
 
         let _ = app.begin_start(1);
 
-        assert!(app.dialog.is_none());
+        // 不再强制要求 Token；无 Token 的局域网启动仍弹确认框提醒。
+        assert!(matches!(
+            app.dialog,
+            Some(Dialog::ConfirmLan { profile: 2 })
+        ));
         assert_eq!(app.phase, ServicePhase::Stopped);
-        assert_eq!(app.page, Page::Models);
-        assert_eq!(app.selected, 1);
+        assert_eq!(app.page, Page::Overview);
     }
 
     #[test]
